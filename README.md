@@ -20,17 +20,19 @@
 | custom\_components/roommind/coordinator.py                         |     1970 |       39 |     98% |305-306, 702-703, 1760-1761, 1771, 1773, 2439, 2507, 2536-2537, 2588, 2800, 3030-3033, 3639, 3648, 3670, 3678, 3684, 3867, 3872-3877, 3881, 3909, 4138, 4174-4175, 4269-4270, 4289, 4340-4341, 4360-4365, 4382-4383 |
 | custom\_components/roommind/deprecation.py                         |       56 |        0 |    100% |           |
 | custom\_components/roommind/diagnostics.py                         |      253 |        0 |    100% |           |
-| custom\_components/roommind/hybrid\_master/\_\_init\_\_.py         |      115 |       24 |     79% |67, 86-89, 95-98, 104-108, 113, 116, 121, 126, 129, 148, 177-180 |
+| custom\_components/roommind/hybrid\_master/\_\_init\_\_.py         |      217 |       40 |     82% |88, 111-123, 145-147, 162, 166, 179, 218, 220, 241-244, 250-253, 259-263, 268, 271, 276, 281, 284, 303, 362-365 |
+| custom\_components/roommind/hybrid\_master/circulation.py          |      145 |        0 |    100% |           |
 | custom\_components/roommind/hybrid\_master/conflicts.py            |       27 |        0 |    100% |           |
-| custom\_components/roommind/hybrid\_master/demand.py               |       76 |        9 |     88% |42, 45-46, 48, 57, 84, 90-100, 147 |
+| custom\_components/roommind/hybrid\_master/demand.py               |       78 |        9 |     88% |42, 45-46, 48, 57, 85, 93-103, 150 |
 | custom\_components/roommind/hybrid\_master/escalation.py           |      187 |       36 |     81% |78-93, 106-127, 164, 257, 340-345 |
-| custom\_components/roommind/hybrid\_master/master\_sync.py         |       90 |       25 |     72% |30-31, 33, 43, 45, 52, 57, 63, 89, 116-119, 125-126, 133, 138-157 |
-| custom\_components/roommind/hybrid\_master/models.py               |       92 |        3 |     97% | 23-24, 26 |
-| custom\_components/roommind/hybrid\_master/persistence.py          |       50 |        7 |     86% |40-41, 79-81, 84, 87-88 |
-| custom\_components/roommind/hybrid\_master/schema.py               |       78 |        0 |    100% |           |
-| custom\_components/roommind/hybrid\_master/sensor.py               |       55 |        0 |    100% |           |
-| custom\_components/roommind/hybrid\_master/storage.py              |       12 |        4 |     67% |75-76, 81-82 |
-| custom\_components/roommind/hybrid\_master/websocket.py            |       27 |        3 |     89% |     51-54 |
+| custom\_components/roommind/hybrid\_master/heat\_source.py         |      113 |        5 |     96% |100, 108, 119, 125-126 |
+| custom\_components/roommind/hybrid\_master/master\_sync.py         |       90 |       23 |     74% |30-31, 33, 43, 45, 52, 57, 63, 89, 116-119, 133, 138-157 |
+| custom\_components/roommind/hybrid\_master/models.py               |      101 |        3 |     97% | 23-24, 26 |
+| custom\_components/roommind/hybrid\_master/persistence.py          |      104 |       15 |     86% |42-43, 101, 106, 110, 126-127, 145, 150-151, 186-188, 191, 196-197 |
+| custom\_components/roommind/hybrid\_master/schema.py               |       89 |        0 |    100% |           |
+| custom\_components/roommind/hybrid\_master/sensor.py               |       64 |        0 |    100% |           |
+| custom\_components/roommind/hybrid\_master/storage.py              |       12 |        4 |     67% |81-82, 87-88 |
+| custom\_components/roommind/hybrid\_master/websocket.py            |       28 |        3 |     89% |     57-60 |
 | custom\_components/roommind/managers/\_\_init\_\_.py               |        0 |        0 |    100% |           |
 | custom\_components/roommind/managers/ac\_coil\_dry\_manager.py     |      253 |        0 |    100% |           |
 | custom\_components/roommind/managers/ac\_dry\_manager.py           |      206 |        0 |    100% |           |
@@ -72,7 +74,7 @@
 | custom\_components/roommind/utils/sensor\_utils.py                 |       29 |        1 |     97% |        25 |
 | custom\_components/roommind/utils/temp\_utils.py                   |       26 |        0 |    100% |           |
 | custom\_components/roommind/websocket\_api.py                      |      425 |        3 |     99% |853, 1123-1128 |
-| **TOTAL**                                                          | **12875** |  **330** | **97%** |           |
+| **TOTAL**                                                          | **13321** |  **357** | **97%** |           |
 
 
 ## Setup coverage badge
