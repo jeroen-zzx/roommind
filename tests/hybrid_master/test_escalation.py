@@ -222,6 +222,8 @@ def _manager(dry_run: bool) -> tuple[HybridMasterManager, SimpleNamespace]:
             "master_zone_trvs": [ZONE_TRV],
             "demand_groups": [{"name": "rooms", "delta": 0.5, "trvs": [ROOM_TRV]}],
             "escalation": {"debounce_start_minutes": 0, "presence_home_delay_minutes": 0},
+            # Escalation only; circulation has its own tests (heat pump modes require it live).
+            "system_mode": "boiler_only",
         }
     )
     return HybridMasterManager(hass, cfg), hass
@@ -277,3 +279,13 @@ def test_return_to_basis_is_not_throttled():
     remember_written_target(state, 19.5)
     back = _run(state, 1, escalation_cfg=cfg, has_demand=False, current_master_setpoint=19.5)
     assert back.reason == "return_to_basis" and back.master_target == 19.0
+
+
+@pytest.mark.asyncio
+async def test_heat_pump_mode_without_circulation_trvs_does_not_steer_live():
+    manager, hass = _manager(dry_run=False)
+    manager.config.system_mode = "hybrid_heat_pump"
+    decision = await manager.async_evaluate_and_apply(now=T0)
+    assert decision.reason == "circulation_required"
+    assert decision.metadata["circulation_missing"] is True
+    hass.services.async_call.assert_not_called()

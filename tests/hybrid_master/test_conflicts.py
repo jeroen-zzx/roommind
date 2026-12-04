@@ -55,3 +55,8 @@ def test_hybrid_may_not_take_over_a_room_device():
 def test_disabled_hybrid_does_not_block_rooms():
     rooms = {"living_room": {"devices": [{"entity_id": ZONE_TRV, "type": "trv"}]}}
     assert normalize_hybrid_master_settings({**HYBRID, "enabled": False}, rooms=rooms)["enabled"] is False
+
+
+def test_circulation_trvs_are_written_entities():
+    raw = {**HYBRID, "circulation": {"trvs": ["climate.hall_trv"]}}
+    assert "climate.hall_trv" in hybrid_written_entities(raw)

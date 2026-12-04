@@ -9,8 +9,17 @@ from unittest.mock import AsyncMock
 import pytest
 
 from custom_components.roommind.hybrid_master import HybridMasterConfig, HybridMasterManager
+from custom_components.roommind.hybrid_master.circulation import CirculationState, HeldTrv
 from custom_components.roommind.hybrid_master.escalation import EscalationState
-from custom_components.roommind.hybrid_master.persistence import state_from_dict, state_to_dict
+from custom_components.roommind.hybrid_master.heat_source import HeatLossState
+from custom_components.roommind.hybrid_master.persistence import (
+    circulation_from_dict,
+    circulation_to_dict,
+    restore,
+    snapshot,
+    state_from_dict,
+    state_to_dict,
+)
 
 # Placeholder entity ids only.
 MASTER = "climate.master_thermostat"
@@ -41,10 +50,10 @@ def test_malformed_snapshot_gives_defaults(raw):
 class _FakeStore:
     def __init__(self, saved: dict | None) -> None:
         self.saved = saved
-        self.async_load = AsyncMock(side_effect=lambda: state_from_dict(self.saved))
+        self.async_load = AsyncMock(side_effect=lambda: restore(self.saved))
 
-    def schedule_save(self, state: EscalationState) -> None:
-        self.saved = state_to_dict(state)
+    def schedule_save(self, state: EscalationState, circulation: CirculationState, heat_loss) -> None:
+        self.saved = snapshot(state, circulation, heat_loss)
 
 
 def _hass(master_setpoint: float) -> SimpleNamespace:
@@ -64,15 +73,33 @@ async def test_restart_while_raised_keeps_the_real_basis():
             "master_thermostat": MASTER,
             "demand_groups": [{"name": "rooms", "delta": 0.5, "trvs": [ROOM_TRV]}],
             "escalation": {"debounce_start_minutes": 0, "presence_home_delay_minutes": 0},
+            "system_mode": "boiler_only",
         }
     )
     store = _FakeStore(None)
     first = HybridMasterManager(_hass(19.0), cfg, state_store=store)
     assert (await first.async_evaluate_and_apply(now=T0)).master_target == 19.5
-    assert store.saved["written_targets"] == [19.5]
+    assert store.saved["escalation"]["written_targets"] == [19.5]
 
     # Home Assistant restarts; the thermostat still shows the raised 19.5.
     second = HybridMasterManager(_hass(19.5), cfg, state_store=store)
     decision = await second.async_evaluate_and_apply(now=T0)
     assert decision.tado_basis == 19.0
     assert decision.master_target == 19.5
+
+
+def test_circulation_and_heat_loss_round_trip_and_old_format():
+    circ = CirculationState(
+        held={"climate.hall_trv": HeldTrv(17.0, "heat", 30.0, T0), "climate.bath_trv": HeldTrv(None, "off", 35.0, T0)},
+        shortage_since=T0,
+        open_seconds_today=600.0,
+        day=T0.date(),
+        last_tick=T0,
+    )
+    assert circulation_from_dict(circulation_to_dict(circ)) == circ
+    loss = HeatLossState(day=T0.date(), heat_wh=5000.0, degree_hours=40.0, last_tick=T0, yesterday_w_per_k=120.5)
+    esc, circ2, loss2 = restore(snapshot(EscalationState(tado_basis=19.0), circ, loss))
+    assert (esc.tado_basis, circ2, loss2) == (19.0, circ, loss)
+    # Earlier format: escalation fields at the top level.
+    esc, restored, heat = restore({"tado_basis": 19.0})
+    assert esc.tado_basis == 19.0 and restored == CirculationState() and heat == HeatLossState()

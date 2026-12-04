@@ -10,6 +10,13 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from ..const import DOMAIN
+from .circulation import (
+    CirculationAction,
+    CirculationState,
+    evaluate_circulation,
+    read_trv_flow,
+    release_all,
+)
 from .demand import DemandEvaluationResult, evaluate_trv_demand_groups
 from .escalation import (
     EscalationContext,
@@ -17,6 +24,15 @@ from .escalation import (
     EscalationState,
     evaluate_escalation,
     remember_written_target,
+)
+from .heat_source import (
+    QUATT_PLATFORM,
+    HeatLossState,
+    HeatSourceReading,
+    discover_quatt_entities,
+    read_heat_source,
+    today_w_per_k,
+    update_heat_loss,
 )
 from .master_sync import SyncResult, async_sync_master_and_trvs
 from .models import (
@@ -60,6 +76,11 @@ class HybridMasterManager:
         self.hass = hass
         self.config = config or HybridMasterConfig(enabled=False)
         self.state = EscalationState()
+        self.circulation = CirculationState()
+        self.heat_loss = HeatLossState()
+        # Quatt entities by role (heat_source.py), refreshed now and then from the registry.
+        self._quatt_entities: dict[str, str] = {}
+        self._quatt_checked_at: float | None = None
         self.last_decision: HybridMasterDecision = HybridMasterDecision()
         # Escalation state survives restarts (persistence.py); only with a real Home Assistant.
         self._state_store = state_store
@@ -73,10 +94,144 @@ class HybridMasterManager:
             return
         self._state_restored = True
         if self._state_store is not None:
-            self.state = await self._state_store.async_load()
+            self.state, self.circulation, self.heat_loss = await self._state_store.async_load()
+
+    def _save_state(self) -> None:
+        if self._state_store is not None:
+            self._state_store.schedule_save(self.state, self.circulation, self.heat_loss)
+
+    # ---- heat source (heat_source.py) -------------------------------------------------------
+
+    _QUATT_RECHECK_SECONDS = 600
+
+    def quatt_entities(self) -> dict[str, str]:
+        """Quatt entities by role; empty unless the driver is Quatt CiC and the integration is there."""
+        if self.config.heat_source_driver != "quatt_cic" or not isinstance(self.hass, HomeAssistant):
+            return self._quatt_entities if self.config.heat_source_driver == "quatt_cic" else {}
+        now = time.monotonic()
+        if self._quatt_checked_at is None or now - self._quatt_checked_at > self._QUATT_RECHECK_SECONDS:
+            from homeassistant.helpers import entity_registry as er
+
+            registry = er.async_get(self.hass)
+            entries = [
+                (e.entity_id, e.platform, e.unique_id)
+                for e in registry.entities.values()
+                if e.platform == QUATT_PLATFORM
+            ]
+            self._quatt_entities = discover_quatt_entities(entries)
+            self._quatt_checked_at = now
+        return self._quatt_entities
+
+    def read_heat_source(self) -> HeatSourceReading | None:
+        entities = self.quatt_entities()
+        if not entities:
+            return None
+        return read_heat_source(self.hass.states.get, entities)
+
+    # ---- circulation (circulation.py) --------------------------------------------------------
+
+    def _circulation_wanted(self) -> bool:
+        """Heat pump modes need flow; boiler only does not."""
+        return bool(self.config.circulation.trvs) and self.config.system_mode != "boiler_only"
+
+    def _circulation_missing(self) -> bool:
+        """A heat pump mode without circulation TRVs: not safe to run live."""
+        return self.config.system_mode != "boiler_only" and not self.config.circulation.trvs
+
+    async def _async_call(self, service: str, data: dict[str, Any], errors: list[str]) -> None:
+        """Call a climate service; failures are logged and reported, never swallowed silently."""
+        try:
+            await self.hass.services.async_call("climate", service, data, blocking=False)
+        except Exception as err:  # noqa: BLE001 - reported in the decision and the log
+            _LOGGER.error("Hybrid Master: climate.%s %s failed: %s", service, data.get("entity_id"), err)
+            errors.append(f"{data.get('entity_id')}: {err}")
+
+    async def _async_apply_circulation(self, action: CirculationAction, errors: list[str]) -> None:
+        """Open or hand back circulation TRVs (dry-run: log only)."""
+        prefix = "[dry-run] " if self.config.dry_run else ""
+        for entity_id, setpoint, mode in action.releases:
+            _LOGGER.info(
+                "%scirculation: give %s back (setpoint %s, mode %s; %s)",
+                prefix,
+                entity_id,
+                setpoint,
+                mode,
+                action.reason,
+            )
+            if self.config.dry_run:
+                continue
+            if setpoint is not None:
+                await self._async_call("set_temperature", {"entity_id": entity_id, "temperature": setpoint}, errors)
+            if mode == "off":
+                await self._async_call("set_hvac_mode", {"entity_id": entity_id, "hvac_mode": "off"}, errors)
+        for entity_id, setpoint in action.opens:
+            _LOGGER.info(
+                "%scirculation: open %s fully (setpoint %s); radiators open: %s",
+                prefix,
+                entity_id,
+                setpoint,
+                len(action.others_open),
+            )
+            if self.config.dry_run:
+                continue
+            held = self.circulation.held.get(entity_id)
+            if held is not None and held.restore_hvac_mode == "off":
+                await self._async_call("set_hvac_mode", {"entity_id": entity_id, "hvac_mode": "heat"}, errors)
+            await self._async_call("set_temperature", {"entity_id": entity_id, "temperature": setpoint}, errors)
+
+    async def _async_release_circulation(self, errors: list[str]) -> None:
+        """Hand every held circulation TRV back at once (layer off, boiler only, control off)."""
+        action = release_all(self.circulation)
+        if action is not None:
+            await self._async_apply_circulation(action, errors)
+
+    async def _async_run_circulation(self, now: datetime, errors: list[str]) -> CirculationAction | None:
+        if not self._circulation_wanted():
+            await self._async_release_circulation(errors)
+            return None
+        cfg = self.config.circulation
+        candidates = [read_trv_flow(eid, self.hass.states.get(eid)) for eid in cfg.trvs]
+        monitored_ids = {t for g in self.config.demand_groups for t in g.trvs} | set(self.config.master_zone_trvs)
+        monitored = [read_trv_flow(eid, self.hass.states.get(eid)) for eid in sorted(monitored_ids - set(cfg.trvs))]
+        action = evaluate_circulation(
+            self.circulation, cfg, now, candidates, monitored, check_takeover=not self.config.dry_run
+        )
+        await self._async_apply_circulation(action, errors)
+        return action
+
+    def _circulation_metadata(self, action: CirculationAction | None) -> dict[str, Any]:
+        circ = self.circulation
+        return {
+            "circulation_entities": list(circ.held),
+            "circulation_reason": action.reason if action else "off",
+            "circulation_radiators_open": len(action.others_open) if action else None,
+            "circulation_min_open": self.config.circulation.min_open,
+            "circulation_minutes_today": round(circ.open_seconds_today / 60, 1),
+            "circulation_missing": self._circulation_missing(),
+        }
+
+    def _track_heat_loss(self, now: datetime, reading: HeatSourceReading | None, outdoor: float | None = None) -> None:
+        """Heat delivered vs. indoor (master's measurement) minus outdoor, per day."""
+        if reading is None:
+            return
+        if outdoor is None:
+            outdoor = self._read_numeric_entity(self.config.outdoor_temp_sensor)
+        if outdoor is None:
+            outdoor = reading.outdoor_temp
+        update_heat_loss(self.heat_loss, now, reading.total_heat_power, self._read_master_measured_temp(), outdoor)
+
+    def _heat_source_metadata(self, reading: HeatSourceReading | None) -> dict[str, Any]:
+        return {
+            "heat_source": reading.as_dict() if reading else None,
+            "heat_loss_today": today_w_per_k(self.heat_loss),
+            "heat_loss_yesterday": self.heat_loss.yesterday_w_per_k,
+            "heat_delivered_yesterday_kwh": self.heat_loss.yesterday_heat_kwh,
+        }
 
     def update_config(self, config: HybridMasterConfig) -> None:
         """Hot-reload configuration from RoomMind settings without losing state."""
+        if config.heat_source_driver != self.config.heat_source_driver:
+            self._quatt_checked_at = None  # look for the Quatt entities again
         self.config = config
 
     def _read_numeric_entity(self, entity_id: str | None) -> float | None:
@@ -148,20 +303,44 @@ class HybridMasterManager:
             skip_reason = "no_master_thermostat"
         elif not climate_control_active and not self.config.dry_run:
             skip_reason = "climate_control_off"
+        elif self._circulation_missing() and not self.config.dry_run:
+            # A heat pump without a guaranteed open radiator: refuse to steer live.
+            skip_reason = "circulation_required"
         if skip_reason:
-            decision = HybridMasterDecision(active=False, reason=skip_reason)
+            skip_errors: list[str] = []
+            await self._async_release_circulation(skip_errors)
+            skip_reading = self.read_heat_source() if self.config.enabled else None
+            self._track_heat_loss(now or datetime.now(UTC), skip_reading)
+            decision = HybridMasterDecision(
+                active=False,
+                reason=skip_reason,
+                metadata={
+                    "errors": skip_errors,
+                    **self._circulation_metadata(None),
+                    **self._heat_source_metadata(skip_reading),
+                },
+            )
             self.last_decision = decision
+            self._save_state()
             return decision
 
         eval_now = now or datetime.now(UTC)
+
+        circulation_errors: list[str] = []
+        circulation_action = await self._async_run_circulation(eval_now, circulation_errors)
+        held = set(self.circulation.held)
+        heat_source = self.read_heat_source()
 
         demand: DemandEvaluationResult = evaluate_trv_demand_groups(
             self.hass,
             self.config.demand_groups,
             max_room_target=self.config.escalation.max_room_target,
+            exclude=held,
         )
 
         outdoor_temp = self._read_numeric_entity(self.config.outdoor_temp_sensor)
+        if outdoor_temp is None and heat_source is not None:
+            outdoor_temp = heat_source.outdoor_temp
         if outdoor_temp is None:
             outdoor_temp = fallback_outdoor_temp
 
@@ -173,6 +352,12 @@ class HybridMasterManager:
         cop = self._read_numeric_entity(eco_cfg.cop_sensor) if eco_cfg.enabled else None
         gas_price = self._read_numeric_entity(eco_cfg.gas_price_sensor) if eco_cfg.enabled else None
         elec_price = self._read_numeric_entity(eco_cfg.electricity_price_sensor) if eco_cfg.enabled else None
+        if eco_cfg.enabled and heat_source is not None:
+            # Not set explicitly: take them from the Quatt integration.
+            cop = cop if eco_cfg.cop_sensor else heat_source.cop
+            gas_price = gas_price if eco_cfg.gas_price_sensor else heat_source.gas_price
+            if not eco_cfg.electricity_price_sensor:
+                elec_price = heat_source.electricity_price
         if elec_price is None and eco_cfg.enabled and price_signal is not None:
             try:
                 elec_price = parse_float(price_signal.price_at(time.time()))
@@ -196,6 +381,7 @@ class HybridMasterManager:
             measured_temp=self._read_master_measured_temp(),
         )
         esc: EscalationResult = evaluate_escalation(self.state, ctx)
+        self._track_heat_loss(eval_now, heat_source, outdoor_temp)
 
         sync: SyncResult = await async_sync_master_and_trvs(
             self.hass,
@@ -236,10 +422,11 @@ class HybridMasterManager:
                 "throttled": esc.throttled,
                 "master_updated": sync.master_updated,
                 "trvs_updated": sync.trvs_updated,
-                "errors": sync.errors,
+                "errors": [*sync.errors, *circulation_errors],
+                **self._circulation_metadata(circulation_action),
+                **self._heat_source_metadata(heat_source),
             },
         )
         self.last_decision = decision
-        if self._state_store is not None:
-            self._state_store.schedule_save(self.state)
+        self._save_state()
         return decision

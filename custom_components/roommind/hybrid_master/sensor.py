@@ -10,6 +10,8 @@ Hybrid Master is off.
 - `sensor.<domain>_hybrid_master_basis`   the master's own (schedule) setpoint
 - `sensor.<domain>_hybrid_master_status`  reason of the last decision, details as attributes
 - `sensor.<domain>_hybrid_master_demand`  number of TRVs asking for heat
+- `sensor.<domain>_hybrid_master_circulation`  number of circulation TRVs held open
+- `sensor.<domain>_hybrid_master_heat_loss`  heat loss of the house in W/K (yesterday; with Quatt)
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from ..const import DOMAIN
 from .models import HybridMasterDecision
 
-SENSOR_KEYS = ("target", "basis", "status", "demand")
+SENSOR_KEYS = ("target", "basis", "status", "demand", "circulation", "heat_loss")
 
 
 def sensor_values(decision: HybridMasterDecision) -> dict[str, Any]:
@@ -32,6 +34,8 @@ def sensor_values(decision: HybridMasterDecision) -> dict[str, Any]:
         "basis": decision.tado_basis,
         "status": decision.reason,
         "demand": len(decision.demanding_entities),
+        "circulation": len((decision.metadata or {}).get("circulation_entities") or []),
+        "heat_loss": (decision.metadata or {}).get("heat_loss_yesterday"),
     }
 
 
@@ -48,6 +52,16 @@ def status_attributes(decision: HybridMasterDecision) -> dict[str, Any]:
         "throttled": bool(meta.get("throttled", False)),
         "demanding_entities": list(decision.demanding_entities),
         "ignored_entities": list(meta.get("ignored_entities") or []),
+        "circulation_entities": list(meta.get("circulation_entities") or []),
+        "circulation_reason": meta.get("circulation_reason"),
+        "circulation_radiators_open": meta.get("circulation_radiators_open"),
+        "circulation_min_open": meta.get("circulation_min_open"),
+        "circulation_minutes_today": meta.get("circulation_minutes_today", 0),
+        "circulation_missing": bool(meta.get("circulation_missing", False)),
+        "heat_source": meta.get("heat_source"),
+        "heat_loss_today": meta.get("heat_loss_today"),
+        "heat_loss_yesterday": meta.get("heat_loss_yesterday"),
+        "heat_delivered_yesterday_kwh": meta.get("heat_delivered_yesterday_kwh"),
     }
 
 
@@ -67,14 +81,20 @@ class HybridMasterSensor(CoordinatorEntity, SensorEntity):
             "basis": "mdi:thermometer",
             "status": "mdi:information-outline",
             "demand": "mdi:radiator",
+            "circulation": "mdi:pipe-valve",
+            "heat_loss": "mdi:home-thermometer-outline",
         }[key]
         if key in ("target", "basis"):
             self._attr_device_class = SensorDeviceClass.TEMPERATURE
             self._attr_state_class = SensorStateClass.MEASUREMENT
             self._attr_native_unit_of_measurement = coordinator.hass.config.units.temperature_unit
             self._attr_suggested_display_precision = 1
-        elif key == "demand":
+        elif key in ("demand", "circulation"):
             self._attr_state_class = SensorStateClass.MEASUREMENT
+        elif key == "heat_loss":
+            self._attr_state_class = SensorStateClass.MEASUREMENT
+            self._attr_native_unit_of_measurement = "W/K"
+            self._attr_suggested_display_precision = 0
 
     def _manager(self) -> Any:
         # The manager lives on the coordinator (fork hook, see hybrid_master/README.md).
@@ -93,9 +113,14 @@ class HybridMasterSensor(CoordinatorEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         manager = self._manager()
-        if self._key != "status" or manager is None:
+        if manager is None or self._key not in ("status", "circulation", "heat_loss"):
             return None
-        return status_attributes(manager.last_decision)
+        attrs = status_attributes(manager.last_decision)
+        if self._key == "circulation":
+            return {k: v for k, v in attrs.items() if k.startswith("circulation_")}
+        if self._key == "heat_loss":
+            return {k: v for k, v in attrs.items() if k.startswith("heat_")}
+        return attrs
 
 
 def hybrid_master_sensors(coordinator: Any) -> list[SensorEntity]:

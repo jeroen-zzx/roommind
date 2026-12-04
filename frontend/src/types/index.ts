@@ -329,6 +329,13 @@ export interface HybridEconomicBoost {
   boiler_efficiency: number;
 }
 
+export interface HybridCirculation {
+  trvs: string[];
+  open_delay_minutes: number;
+  close_delay_minutes: number;
+  min_open: number;
+}
+
 export interface HybridMasterSettings {
   enabled: boolean;
   dry_run: boolean;
@@ -344,9 +351,28 @@ export interface HybridMasterSettings {
   demand_groups: HybridDemandGroup[];
   escalation: HybridEscalation;
   economic_boost: HybridEconomicBoost;
+  circulation: HybridCirculation;
 }
 
 /** Answer of roommind/hybrid_master/status. */
+export interface HybridHeatSourceReading {
+  mode: number | null;
+  mode_name: string | null;
+  supply_temp: number | null;
+  return_temp: number | null;
+  flow_rate: number | null;
+  heat_power: number | null;
+  boiler_heat_power: number | null;
+  electric_power: number | null;
+  cop: number | null;
+  outdoor_temp: number | null;
+  boiler_flame: boolean | null;
+  electricity_price: number | null;
+  gas_price: number | null;
+  total_heat_power: number | null;
+  boiler_active: boolean | null;
+}
+
 export interface HybridMasterStatus {
   running: boolean;
   decision?: {
@@ -360,6 +386,11 @@ export interface HybridMasterStatus {
     highest_secondary_target: number | null;
     demanding_entities: string[];
     metadata: { dry_run?: boolean; errors?: string[]; [key: string]: unknown };
+  };
+  /** Quatt integration found by Hybrid Master (heat_source.py), also while it is off. */
+  heat_source?: {
+    entities: Record<string, string>;
+    reading: HybridHeatSourceReading | null;
   };
   state?: {
     tado_basis: number | null;

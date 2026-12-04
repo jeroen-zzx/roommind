@@ -26,8 +26,14 @@ def build_status(manager: HybridMasterManager | None) -> dict[str, Any]:
     if manager is None:
         return {"running": False}
     state = manager.state
+    reading = manager.read_heat_source()
     return {
         "running": True,
+        # Found Quatt entities (also before Hybrid Master is switched on) and their values.
+        "heat_source": {
+            "entities": manager.quatt_entities(),
+            "reading": reading.as_dict() if reading else None,
+        },
         "decision": asdict(manager.last_decision),
         "state": {
             "tado_basis": state.tado_basis,
