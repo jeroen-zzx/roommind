@@ -71,6 +71,7 @@ def serialize_hybrid_master_config(config: HybridMasterConfig) -> dict[str, Any]
             "trvs": list(config.circulation.trvs),
             "open_delay_minutes": int(config.circulation.open_delay_minutes),
             "close_delay_minutes": int(config.circulation.close_delay_minutes),
+            "min_open": int(config.circulation.min_open),
         },
     }
 

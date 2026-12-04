@@ -85,8 +85,10 @@ class CirculationConfig:
     trvs: list[str] = field(default_factory=list)
     # No radiator open for this long: open a circulation TRV.
     open_delay_minutes: int = 5
-    # Another radiator open for this long: give the circulation TRV its setpoint back.
+    # Enough other radiators open for this long: give circulation TRVs their setpoint back.
     close_delay_minutes: int = 5
+    # At least this many radiators must be open (circulation TRVs fill the gap).
+    min_open: int = 2
 
 
 @dataclass
@@ -168,6 +170,7 @@ class HybridMasterConfig:
             trvs=[str(t) for t in (circ_raw.get("trvs") or []) if t],
             open_delay_minutes=int(circ_raw.get("open_delay_minutes", 5)),
             close_delay_minutes=int(circ_raw.get("close_delay_minutes", 5)),
+            min_open=int(circ_raw.get("min_open", 2)),
         )
 
         return cls(

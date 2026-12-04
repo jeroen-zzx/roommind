@@ -187,8 +187,10 @@ export class RsSettingsHybrid extends RsSettingsBase {
         : `${formatTempLocale(v, this.hass)}\u00a0${tempUnit(this.hass)}`;
     const errors = d.metadata?.errors ?? [];
     const ignored = (d.metadata?.ignored_entities as string[] | undefined) ?? [];
-    const circEntity = d.metadata?.circulation_entity as string | null | undefined;
+    const circHeld = (d.metadata?.circulation_entities as string[] | undefined) ?? [];
     const circMinutes = Math.round(Number(d.metadata?.circulation_minutes_today ?? 0));
+    const heatLossToday = d.metadata?.heat_loss_today as number | null | undefined;
+    const heatLossYesterday = d.metadata?.heat_loss_yesterday as number | null | undefined;
     return html`<div class="status" role="status">
       <div class="status-head">
         <strong>${localize(d.active ? "hybrid.status_active" : "hybrid.status_idle", l)}</strong>
@@ -228,16 +230,85 @@ export class RsSettingsHybrid extends RsSettingsBase {
         this.hybridMaster.circulation.trvs.length && this.hybridMaster.system_mode !== "boiler_only"
           ? html`<p class="note">
               ${
-                circEntity
-                  ? localize("hybrid.circulation.status_open", l, { name: this._name(circEntity) })
+                circHeld.length
+                  ? localize("hybrid.circulation.status_open", l, {
+                      name: circHeld.map((e) => this._name(e)).join(", "),
+                    })
                   : localize("hybrid.circulation.status_closed", l)
               }
               · ${localize("hybrid.circulation.minutes_today", l, { minutes: String(circMinutes) })}
             </p>`
           : nothing
       }
+      ${
+        heatLossToday != null || heatLossYesterday != null
+          ? html`<p class="note">
+              ${localize("hybrid.heat_loss.status", l, {
+                today: heatLossToday != null ? String(Math.round(heatLossToday)) : "–",
+                yesterday: heatLossYesterday != null ? String(Math.round(heatLossYesterday)) : "–",
+              })}
+            </p>`
+          : nothing
+      }
       ${errors.length ? html`<p class="warn">${errors.join(" · ")}</p>` : nothing}
     </div>`;
+  }
+
+  // ---- Quatt (heat_source.py) ---------------------------------------------------------------
+
+  /** Quatt entities found by the backend, only with the Quatt CiC driver. */
+  private _quattEntities(): Record<string, string> {
+    if (this.hybridMaster.heat_source_driver !== "quatt_cic") return {};
+    return this._status?.heat_source?.entities ?? {};
+  }
+
+  private _quattLinked(): boolean {
+    return Object.keys(this._quattEntities()).length > 0;
+  }
+
+  private _renderQuatt(l: string) {
+    if (this.hybridMaster.heat_source_driver !== "quatt_cic") return nothing;
+    if (!this._quattLinked()) {
+      return html`<p class="note">${localize("hybrid.quatt.not_found", l)}</p>`;
+    }
+    const r = this._status?.heat_source?.reading;
+    const count = Object.keys(this._quattEntities()).length;
+    const temp = (v: number | null | undefined) =>
+      v == null ? "–" : `${formatTempLocale(v, this.hass)}\u00a0${tempUnit(this.hass)}`;
+    const watt = (v: number | null | undefined) => (v == null ? "–" : `${Math.round(v)}\u00a0W`);
+    const modeKey = `hybrid.quatt.mode.${r?.mode_name ?? "unknown"}` as TranslationKey;
+    const modeText =
+      localize(modeKey, l) === modeKey ? (r?.mode_name ?? "–") : localize(modeKey, l);
+    return html`<div class="status quatt" role="status">
+      <div class="status-head">
+        <strong>${localize("hybrid.quatt.linked", l, { count: String(count) })}</strong>
+      </div>
+      ${
+        r
+          ? html`<dl>
+              <dt>${localize("hybrid.quatt.mode", l)}</dt>
+              <dd>${modeText}</dd>
+              <dt>${localize("hybrid.quatt.supply_return", l)}</dt>
+              <dd>${temp(r.supply_temp)} / ${temp(r.return_temp)}</dd>
+              <dt>${localize("hybrid.quatt.heat_power", l)}</dt>
+              <dd>${watt(r.heat_power)} + ${watt(r.boiler_heat_power)}</dd>
+              <dt>${localize("hybrid.quatt.cop", l)}</dt>
+              <dd>${r.cop == null ? "–" : r.cop.toFixed(1)}</dd>
+              <dt>${localize("hybrid.quatt.flow", l)}</dt>
+              <dd>${r.flow_rate == null ? "–" : `${Math.round(r.flow_rate)}\u00a0l/h`}</dd>
+            </dl>`
+          : nothing
+      }
+    </div>`;
+  }
+
+  /** "Empty: taken from the Quatt (<name>)" under a picker whose value Quatt can supply. */
+  private _quattFallbackNote(role: string, value: string | null, l: string) {
+    const eid = this._quattEntities()[role];
+    if (!eid || value) return nothing;
+    return html`<p class="note">
+      ${localize("hybrid.quatt.fallback", l, { name: this._name(eid) })}
+    </p>`;
   }
 
   private _renderZoneSuggestions(l: string) {
@@ -302,7 +373,13 @@ export class RsSettingsHybrid extends RsSettingsBase {
                 label: localize("hybrid.mode_hp_only", l),
                 icon: "mdi:heat-pump-outline",
               },
-              { value: "boiler_only", label: localize("hybrid.mode_boiler", l), icon: "mdi:fire" },
+              {
+                value: "boiler_only",
+                label: localize("hybrid.mode_boiler", l),
+                icon: "mdi:fire",
+                // A Quatt is a heat pump: boiler only does not apply.
+                disabled: cfg.heat_source_driver === "quatt_cic" && this._quattLinked(),
+              },
             ]}
             .value=${cfg.system_mode}
             @value-changed=${(e: CustomEvent<{ value: string }>) =>
@@ -320,14 +397,30 @@ export class RsSettingsHybrid extends RsSettingsBase {
               { value: "generic", label: localize("hybrid.driver_generic", l) },
             ]}
             .value=${cfg.heat_source_driver}
-            @value-changed=${(e: CustomEvent<{ value: string }>) =>
-              e.detail.value !== cfg.heat_source_driver &&
+            @value-changed=${(e: CustomEvent<{ value: string }>) => {
+              if (e.detail.value === cfg.heat_source_driver) return;
               this._update({
                 heat_source_driver: e.detail.value as HybridMasterSettings["heat_source_driver"],
-              })}
+              });
+              // After the (debounced) save the backend looks for the Quatt entities again.
+              setTimeout(() => void this._loadStatus(), 1500);
+            }}
           ></rs-segmented>
         </rs-field>
       </div>
+      ${
+        cfg.heat_source_driver === "quatt_cic" && this._quattLinked()
+          ? html`<p class="note">${localize("hybrid.quatt.boiler_only_disabled", l)}</p>`
+          : nothing
+      }
+      ${
+        cfg.system_mode === "boiler_only" &&
+        cfg.heat_source_driver === "quatt_cic" &&
+        this._quattLinked()
+          ? html`<p class="warn">${localize("hybrid.quatt.boiler_only_selected", l)}</p>`
+          : nothing
+      }
+      ${this._renderQuatt(l)}
       ${
         cfg.system_mode !== "boiler_only"
           ? numberRow({
@@ -452,6 +545,15 @@ export class RsSettingsHybrid extends RsSettingsBase {
         <rs-info-icon .text=${localize("hybrid.circulation.hint", l)}></rs-info-icon>
       </h3>
       <p class="note">${localize("hybrid.circulation.intro", l)}</p>
+      ${
+        !circ.trvs.length
+          ? html`<p class="warn">${localize("hybrid.circulation.required", l)}</p>`
+          : circ.trvs.length < circ.min_open
+            ? html`<p class="warn">
+                ${localize("hybrid.circulation.too_few", l, { count: String(circ.min_open) })}
+              </p>`
+            : nothing
+      }
       ${this._entityList(
         l,
         circ.trvs,
@@ -459,6 +561,15 @@ export class RsSettingsHybrid extends RsSettingsBase {
         "hybrid.add_trv",
         this._freeForCirculation,
       )}
+      ${numberRow({
+        hass: this.hass,
+        label: localize("hybrid.circulation.min_open", l),
+        info: localize("hybrid.circulation.min_open_hint", l),
+        min: 1,
+        max: 5,
+        value: circ.min_open,
+        onChange: (v) => this._updateCirculation({ min_open: v }),
+      })}
       ${
         circ.trvs.length
           ? html`${numberRow({
@@ -508,6 +619,7 @@ export class RsSettingsHybrid extends RsSettingsBase {
       <div class="stack">
         ${this._entityPicker(l, "presence_entity", "hybrid.presence_entity", "hybrid.presence_entity_hint", ["person", "device_tracker", "binary_sensor", "input_boolean", "group"])}
         ${this._entityPicker(l, "outdoor_temp_sensor", "hybrid.outdoor_temp_sensor", "hybrid.outdoor_temp_sensor_hint", NUMERIC_DOMAINS)}
+        ${this._quattFallbackNote("outdoor_temp", this.hybridMaster.outdoor_temp_sensor, l)}
         ${this._entityPicker(l, "season_sensor", "hybrid.season_sensor", "hybrid.season_sensor_hint", ["sensor", "input_select", "select"])}
       </div>
     </div>`;
@@ -742,6 +854,21 @@ export class RsSettingsHybrid extends RsSettingsBase {
 
   private _ecoPicker(l: string, key: EcoEntityKey, label: TranslationKey, info: TranslationKey) {
     const value = this.hybridMaster.economic_boost[key] ?? "";
+    const role = {
+      cop_sensor: "cop",
+      electricity_price_sensor: "electricity_price",
+      gas_price_sensor: "gas_price",
+    }[key];
+    return html`${this._ecoPickerField(l, key, label, info, value)}${this._quattFallbackNote(role, value || null, l)}`;
+  }
+
+  private _ecoPickerField(
+    l: string,
+    key: EcoEntityKey,
+    label: TranslationKey,
+    info: TranslationKey,
+    value: string,
+  ) {
     return html`<rs-field .info=${localize(info, l)}>
       <ha-entity-picker
         .hass=${this.hass}

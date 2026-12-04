@@ -16,8 +16,10 @@ import { localize, type TranslationKey } from "../../utils/localize";
 import { tempUnit } from "../../utils/temperature";
 import { panelBase } from "../../utils/panel-path";
 import { hybridSettings, loadHybridWritten } from "../../utils/hybrid-master";
+import type { HybridMasterStatus } from "../../types";
 import {
   buildHybridLines,
+  hybridHistoryIds,
   hybridSensorIds,
   type HistoryResponse,
   type HybridLine,
@@ -35,6 +37,10 @@ const STYLE: Record<SeriesKey, { color: string; dashed?: boolean; step: boolean;
     target: { color: "#e91e63", step: true, width: 2, dashed: true },
     basis: { color: "#9e9e9e", step: true, width: 1 },
     compare: { color: "#4caf50", step: true, width: 2, dashed: true },
+    supply: { color: "#f44336", step: false, width: 1 },
+    return: { color: "#3f51b5", step: false, width: 1 },
+    heat_power: { color: "#00bcd4", step: false, width: 1, dashed: true },
+    boiler_power: { color: "#795548", step: false, width: 1, dashed: true },
   };
 
 @customElement("rs-analytics-hybrid")
@@ -49,6 +55,7 @@ export class RsAnalyticsHybrid extends LitElement {
   private _series: unknown[] = [];
   private _options: Record<string, unknown> = {};
   private _refreshTimer?: ReturnType<typeof setInterval>;
+  private _quatt: Record<string, string> = {};
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -84,6 +91,7 @@ export class RsAnalyticsHybrid extends LitElement {
       master: cfg.master_thermostat,
       ...hybridSensorIds(panelBase().slice(1)),
       compare: cfg.compare_entity,
+      quatt: this._quatt,
     };
   }
 
@@ -91,13 +99,26 @@ export class RsAnalyticsHybrid extends LitElement {
     const ids = this._ids();
     if (!ids || !this.rangeStart || !this.rangeEnd) return;
     const request = ++this._request;
+    if (hybridSettings().heat_source_driver === "quatt_cic" && !Object.keys(this._quatt).length) {
+      try {
+        const status = await this.hass.callWS<HybridMasterStatus>({
+          type: "roommind/hybrid_master/status",
+        });
+        this._quatt = status.heat_source?.entities ?? {};
+        ids.quatt = this._quatt;
+      } catch (err) {
+        // No Quatt lines then; the rest of the chart still works.
+        // eslint-disable-next-line no-console
+        console.debug("[RoomMind Hybrid] status:", err);
+      }
+    }
     const end = Date.now() - this.rangeEnd < LIVE_REFRESH_MS * 2 ? Date.now() : this.rangeEnd;
     try {
       const history = await this.hass.callWS<HistoryResponse>({
         type: "history/history_during_period",
         start_time: new Date(this.rangeStart).toISOString(),
         end_time: new Date(end).toISOString(),
-        entity_ids: [ids.master, ids.target, ids.basis, ...(ids.compare ? [ids.compare] : [])],
+        entity_ids: hybridHistoryIds(ids),
         minimal_response: false,
         no_attributes: false,
         significant_changes_only: false,
@@ -126,12 +147,26 @@ export class RsAnalyticsHybrid extends LitElement {
         connectNulls: false,
         color: st.color,
         lineStyle: { width: st.width, type: st.dashed ? "dashed" : "solid" },
+        yAxisIndex: line.axis,
       };
     });
+    const hasPower = this._lines.some((line) => line.axis === 1);
     this._options = {
       animation: false,
       xAxis: { type: "time", min: this.rangeStart, max: Math.max(this.rangeEnd, Date.now()) },
-      yAxis: { type: "value", scale: true, axisLabel: { formatter: `{value} ${unit}` } },
+      yAxis: [
+        { type: "value", scale: true, axisLabel: { formatter: `{value} ${unit}` } },
+        ...(hasPower
+          ? [
+              {
+                type: "value",
+                min: 0,
+                splitLine: { show: false },
+                axisLabel: { formatter: "{value} W" },
+              },
+            ]
+          : []),
+      ],
       tooltip: { trigger: "axis" },
       legend: { show: true, top: 0, type: "scroll" },
       grid: { top: 36, left: 8, right: 16, bottom: 8, containLabel: true },
@@ -143,11 +178,13 @@ export class RsAnalyticsHybrid extends LitElement {
   }
 
   private _renderCirculation(attrs: Record<string, unknown> | undefined, l: string) {
-    if (!attrs || !("circulation_entity" in attrs)) return nothing;
-    const entity = attrs.circulation_entity as string | null;
+    if (!attrs || !("circulation_entities" in attrs)) return nothing;
+    const held = (attrs.circulation_entities as string[] | null) ?? [];
     const minutes = Math.round(Number(attrs.circulation_minutes_today ?? 0));
-    const text = entity
-      ? localize("hybrid.circulation.status_open", l, { name: this._name(entity) })
+    const text = held.length
+      ? localize("hybrid.circulation.status_open", l, {
+          name: held.map((e) => this._name(e)).join(", "),
+        })
       : localize("hybrid.circulation.status_closed", l);
     return html`<p class="status">
       ${text} · ${localize("hybrid.circulation.minutes_today", l, { minutes: String(minutes) })}

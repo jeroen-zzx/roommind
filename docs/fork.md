@@ -211,16 +211,36 @@ in the changelog below.
   attributes) and `_demand`, added once from the coordinator via RoomMind's dynamic entity
   callback (no change to `sensor.py`), unavailable while Hybrid Master is off. Recorded by Home
   Assistant like any sensor.
-- **Circulation (heat pump modes):** at least one radiator stays open for flow. A TRV counts as
-  open with `hvac_action: heating` (without `hvac_action`: setpoint above room temperature).
-  When none of the demand-group, master-zone and circulation TRVs is open for the open delay,
-  the first available circulation TRV is set to its `max_temp` (30 °C if unknown); it is left
-  out of the demand evaluation, so it does not start the heat source. When another radiator has
-  been open for the close delay it gets its own setpoint (and mode) back. A setpoint changed by
-  someone else in the meantime is not restored. Switching Hybrid Master off, boiler-only mode or
-  RoomMind's climate control off (live) hands it back at once. Kept across restarts; open time
-  per day in `sensor.<domain>_hybrid_master_circulation`. Circulation TRVs may also be in a
-  demand group, not be the master or a master-zone TRV, and not be a RoomMind room device.
+- **Circulation (heat pump modes):** at least *Minimum open radiators* (default 2) stay open
+  for flow. A TRV counts as open with `hvac_action: heating` (without `hvac_action`: setpoint
+  above room temperature). When fewer of the demand-group, master-zone and circulation TRVs are
+  open for the open delay, circulation TRVs are set to their `max_temp` (30 °C if unknown), in
+  list order, until the minimum is reached; they are left out of the demand evaluation, so they
+  do not start the heat source. When enough other radiators have been open for the close delay
+  they get their own setpoint (and mode) back, the last one opened first. A held TRV that goes
+  unavailable or is changed by someone else is replaced at once; a setpoint changed by someone
+  else is not restored. Switching Hybrid Master off, boiler-only mode or RoomMind's climate
+  control off (live) hands them back at once. Kept across restarts; open time per day in
+  `sensor.<domain>_hybrid_master_circulation`. Circulation TRVs may also be in a demand group,
+  not be the master or a master-zone TRV, and not be a RoomMind room device.
+  **Required** with a heat pump: without circulation TRVs Hybrid Master does not steer live
+  (reason `circulation_required`; dry-run still evaluates).
+- **Schedule of a circulation TRV:** it keeps its own schedule (the TRV's internal schedule, an
+  HA schedule or an automation). Hybrid Master only holds it open temporarily and then puts back
+  what it found. Roadmap item 8 lets it stay a RoomMind room device instead.
+- **Quatt (`heat_source.py`):** with driver *Quatt CiC* and the Quatt integration
+  (marcoboers/home-assistant-quatt, domain `quatt`) installed, its entities are found
+  automatically in the entity registry (by the key at the end of the unique_id, checked every
+  10 min). Used for:
+  - status info on the settings page (mode, supply/return, flow, heat pump and boiler power,
+    COP) and lines in the Analytics chart (supply/return in °C, power in W on a second axis);
+  - fallback when these fields are empty: outdoor temperature, COP, electricity and gas price;
+  - *Boiler only* is disabled on the settings page while a Quatt is linked;
+  - **heat loss of the house** in W/K: heat delivered (heat pump + boiler) ÷ kelvin-hours
+    (master's measured temperature − outdoor) per day; today's running value and yesterday's
+    value in `sensor.<domain>_hybrid_master_heat_loss` and on the settings page. Needs at least
+    24 K·h per day; gaps over 15 min are not counted.
+  Still set by hand: master thermostat, TRVs, heat pump capacity, system mode.
 - **Analytics:** while Hybrid Master is on, the Analytics tab shows a card with the master's real
   setpoint and measured temperature, Hybrid Master's target and basis, and an optional
   *Compare with* entity, from Home Assistant's history.
@@ -262,21 +282,19 @@ Agreed next steps, in this order.
    as a pull request to snazzybean/roommind; each one taken over removes a touch point.
 5. **Simpler release flow:** git on the own computer (or GitHub Desktop) instead of
    bundle → Codespace; direct pushes once a GitHub account can be linked.
-6. **Heat source data (Quatt adapter).** Map the heat source's own entities once (flow and return
-   temperature, flow rate, thermal and electric power, boiler on/off, COP, supervisory mode) and
-   use them:
-   - *Flow check:* a small flow/return ΔT with all valves nearly closed means too little flow;
-     the circulation TRV can open earlier or a second one can open.
-   - *Heat loss of the house:* daily heat delivered (thermal power) ÷ (indoor − outdoor) gives
-     the house's heat loss in W/K, shown in Analytics with its trend (insulation, ventilation,
-     weather), next to RoomMind's per-room models.
-   - *Boiler share and gas use:* how much of the heat came from the boiler and when; input for
-     the economic boost on setups without a CiC.
-   - *Health:* short cycling of the heat pump, flow temperature too high for the outdoor
-     temperature.
-   A mapping per driver (`quatt_cic`, `openquatt`, `generic`), so other heat sources fit too.
+6. **Heat source data, next steps** (the Quatt adapter itself is done, section 6a):
+   - *Flow check:* use `qc.flowRateFiltered` / a small supply/return ΔT to open circulation
+     TRVs earlier or open one more.
+   - *Heat loss trend* over weeks in Analytics, next to RoomMind's per-room models.
+   - *Boiler share and gas use* per day.
+   - *Health:* short cycling, supply temperature too high for the outdoor temperature.
+   - Mappings for `openquatt` and `generic`.
 7. **AC as auxiliary heat source** (from the current "airco automatisch verwarmen/koelen"
-   automation, see below).
+   automation, see below). The "central heat is on gas now" signal can use Quatt mode 3/4 from
+   `heat_source.py`.
+8. **Circulation via RoomMind's valve handling.** Hybrid Master asks RoomMind to hold a room's
+   valve open (RoomMind's valve protection already opens idle valves), so a circulation TRV can
+   stay a device of its RoomMind room, with that room's schedule.
 
 ### AC: current automation versus RoomMind
 
@@ -305,6 +323,15 @@ separate targets) and keep the phone question as a small automation; then the tw
 features in bold.
 
 ## 10. Changelog (fork)
+
+### 2026-12-04 – At least two radiators open, Quatt data, heat loss
+- Circulation keeps a minimum number of radiators open (*Minimum open radiators*, default 2)
+  and can hold several circulation TRVs; released newest first. Required in heat pump modes
+  (reason `circulation_required`), with warnings on the settings page.
+- Quatt adapter (`heat_source.py`): automatic discovery of the Quatt integration's entities,
+  status block on the settings page, supply/return and power lines in Analytics, fallback for
+  outdoor temperature, COP and prices; *Boiler only* disabled while a Quatt is linked.
+- Heat loss of the house in W/K per day (`sensor.<domain>_hybrid_master_heat_loss`).
 
 ### 2026-12-04 – Circulation TRV, steady Analytics chart
 - Circulation for heat pump modes: a configured TRV is opened fully when no radiator is open,

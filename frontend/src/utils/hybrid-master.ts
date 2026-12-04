@@ -47,7 +47,7 @@ export const DEFAULT_HYBRID_MASTER: HybridMasterSettings = {
     gas_kwh_per_m3: 9.77,
     boiler_efficiency: 0.95,
   },
-  circulation: { trvs: [], open_delay_minutes: 5, close_delay_minutes: 5 },
+  circulation: { trvs: [], open_delay_minutes: 5, close_delay_minutes: 5, min_open: 2 },
 };
 
 /** Stored (possibly partial or missing) settings merged over the defaults. */

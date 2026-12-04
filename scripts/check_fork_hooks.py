@@ -125,6 +125,7 @@ FORK_FILES: tuple[str, ...] = (
     "custom_components/roommind/hybrid_master/conflicts.py",
     "custom_components/roommind/hybrid_master/persistence.py",
     "custom_components/roommind/hybrid_master/circulation.py",
+    "custom_components/roommind/hybrid_master/heat_source.py",
     "custom_components/roommind/hybrid_master/sensor.py",
     "frontend/src/components/analytics/rs-analytics-hybrid.ts",
     "frontend/src/utils/hybrid-analytics.ts",

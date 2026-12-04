@@ -78,6 +78,7 @@ describe("circulation", () => {
   it("keeps circulation TRVs and counts them as written", () => {
     const raw = { enabled: true, circulation: { trvs: ["climate.hall", ""] } };
     expect(withHybridDefaults(raw).circulation.open_delay_minutes).toBe(5);
+    expect(withHybridDefaults(raw).circulation.min_open).toBe(2);
     expect(hybridForSave(withHybridDefaults(raw)).circulation.trvs).toEqual(["climate.hall"]);
     expect(hybridWrittenFrom(raw).has("climate.hall")).toBe(true);
   });

@@ -11,8 +11,9 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
-from .circulation import CirculationState
+from .circulation import CirculationState, HeldTrv
 from .escalation import EscalationState
+from .heat_source import HeatLossState
 
 STATE_VERSION = 1
 SAVE_DELAY_SECONDS = 10
@@ -73,17 +74,24 @@ def state_from_dict(raw: Any) -> EscalationState:
     return state
 
 
-_CIRC_DATETIME_FIELDS = ("opened_at", "no_flow_since", "flow_since", "last_tick")
-_CIRC_FLOAT_FIELDS = ("restore_setpoint", "forced_setpoint", "open_seconds_today")
-_CIRC_STR_FIELDS = ("forced_entity", "restore_hvac_mode")
-
-
 def circulation_to_dict(state: CirculationState) -> dict[str, Any]:
-    """JSON-safe snapshot of the circulation state (which TRV is held open, what to restore)."""
-    data: dict[str, Any] = {name: getattr(state, name) for name in _CIRC_FLOAT_FIELDS + _CIRC_STR_FIELDS}
-    data.update({name: _iso(getattr(state, name)) for name in _CIRC_DATETIME_FIELDS})
-    data["day"] = state.day.isoformat() if state.day else None
-    return data
+    """JSON-safe snapshot: which TRVs are held open and what to give them back."""
+    return {
+        "held": {
+            eid: {
+                "restore_setpoint": h.restore_setpoint,
+                "restore_hvac_mode": h.restore_hvac_mode,
+                "forced_setpoint": h.forced_setpoint,
+                "opened_at": _iso(h.opened_at),
+            }
+            for eid, h in state.held.items()
+        },
+        "shortage_since": _iso(state.shortage_since),
+        "surplus_since": _iso(state.surplus_since),
+        "open_seconds_today": state.open_seconds_today,
+        "day": state.day.isoformat() if state.day else None,
+        "last_tick": _iso(state.last_tick),
+    }
 
 
 def circulation_from_dict(raw: Any) -> CirculationState:
@@ -91,15 +99,26 @@ def circulation_from_dict(raw: Any) -> CirculationState:
     state = CirculationState()
     if not isinstance(raw, dict):
         return state
-    for name in _CIRC_FLOAT_FIELDS:
-        value = _parse_float(raw.get(name))
-        if value is not None or name != "open_seconds_today":
-            setattr(state, name, value)
-    for name in _CIRC_STR_FIELDS:
-        value = raw.get(name)
-        setattr(state, name, value if isinstance(value, str) and value else None)
-    for name in _CIRC_DATETIME_FIELDS:
-        setattr(state, name, _parse_dt(raw.get(name)))
+    held = raw.get("held")
+    if isinstance(held, dict):
+        for eid, item in held.items():
+            if not isinstance(eid, str) or not isinstance(item, dict):
+                continue
+            forced = _parse_float(item.get("forced_setpoint"))
+            opened = _parse_dt(item.get("opened_at"))
+            if forced is None or opened is None:
+                continue
+            mode = item.get("restore_hvac_mode")
+            state.held[eid] = HeldTrv(
+                restore_setpoint=_parse_float(item.get("restore_setpoint")),
+                restore_hvac_mode=mode if isinstance(mode, str) and mode else None,
+                forced_setpoint=forced,
+                opened_at=opened,
+            )
+    state.shortage_since = _parse_dt(raw.get("shortage_since"))
+    state.surplus_since = _parse_dt(raw.get("surplus_since"))
+    state.last_tick = _parse_dt(raw.get("last_tick"))
+    state.open_seconds_today = _parse_float(raw.get("open_seconds_today")) or 0.0
     day = raw.get("day")
     if isinstance(day, str):
         try:
@@ -109,16 +128,55 @@ def circulation_from_dict(raw: Any) -> CirculationState:
     return state
 
 
-def snapshot(escalation: EscalationState, circulation: CirculationState) -> dict[str, Any]:
-    """What is stored: escalation and circulation state."""
-    return {"escalation": state_to_dict(escalation), "circulation": circulation_to_dict(circulation)}
+def heat_loss_to_dict(state: HeatLossState) -> dict[str, Any]:
+    return {
+        "day": state.day.isoformat() if state.day else None,
+        "heat_wh": state.heat_wh,
+        "degree_hours": state.degree_hours,
+        "last_tick": _iso(state.last_tick),
+        "yesterday_w_per_k": state.yesterday_w_per_k,
+        "yesterday_heat_kwh": state.yesterday_heat_kwh,
+    }
 
 
-def restore(raw: Any) -> tuple[EscalationState, CirculationState]:
+def heat_loss_from_dict(raw: Any) -> HeatLossState:
+    state = HeatLossState()
+    if not isinstance(raw, dict):
+        return state
+    day = raw.get("day")
+    if isinstance(day, str):
+        try:
+            state.day = date.fromisoformat(day)
+        except ValueError:
+            state.day = None
+    state.heat_wh = _parse_float(raw.get("heat_wh")) or 0.0
+    state.degree_hours = _parse_float(raw.get("degree_hours")) or 0.0
+    state.last_tick = _parse_dt(raw.get("last_tick"))
+    state.yesterday_w_per_k = _parse_float(raw.get("yesterday_w_per_k"))
+    state.yesterday_heat_kwh = _parse_float(raw.get("yesterday_heat_kwh"))
+    return state
+
+
+def snapshot(
+    escalation: EscalationState, circulation: CirculationState, heat_loss: HeatLossState | None = None
+) -> dict[str, Any]:
+    """What is stored: escalation, circulation and heat-loss state."""
+    return {
+        "escalation": state_to_dict(escalation),
+        "circulation": circulation_to_dict(circulation),
+        "heat_loss": heat_loss_to_dict(heat_loss or HeatLossState()),
+    }
+
+
+def restore(raw: Any) -> tuple[EscalationState, CirculationState, HeatLossState]:
     """Inverse of `snapshot`; also reads the earlier format (escalation fields at top level)."""
     if isinstance(raw, dict) and "escalation" in raw:
-        return state_from_dict(raw.get("escalation")), circulation_from_dict(raw.get("circulation"))
-    return state_from_dict(raw), CirculationState()
+        return (
+            state_from_dict(raw.get("escalation")),
+            circulation_from_dict(raw.get("circulation")),
+            heat_loss_from_dict(raw.get("heat_loss")),
+        )
+    return state_from_dict(raw), CirculationState(), HeatLossState()
 
 
 class EscalationStateStore:
@@ -129,9 +187,11 @@ class EscalationStateStore:
 
         self._store: Any = Store(hass, STATE_VERSION, f"{domain}_hybrid_master_state")
 
-    async def async_load(self) -> tuple[EscalationState, CirculationState]:
+    async def async_load(self) -> tuple[EscalationState, CirculationState, HeatLossState]:
         return restore(await self._store.async_load())
 
-    def schedule_save(self, escalation: EscalationState, circulation: CirculationState) -> None:
-        data = snapshot(escalation, circulation)
+    def schedule_save(
+        self, escalation: EscalationState, circulation: CirculationState, heat_loss: HeatLossState
+    ) -> None:
+        data = snapshot(escalation, circulation, heat_loss)
         self._store.async_delay_save(lambda: data, SAVE_DELAY_SECONDS)

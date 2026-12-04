@@ -97,6 +97,7 @@ _CIRCULATION = vol.Schema(
         vol.Optional("trvs"): vol.All([str], vol.Length(max=MAX_CIRCULATION_TRVS)),
         vol.Optional("open_delay_minutes"): _range(int, 0, 60),
         vol.Optional("close_delay_minutes"): _range(int, 0, 60),
+        vol.Optional("min_open"): _range(int, 1, 5),
     }
 )
 

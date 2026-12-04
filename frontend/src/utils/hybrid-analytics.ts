@@ -18,13 +18,39 @@ export interface HybridChartIds {
   target: string;
   basis: string;
   compare?: string | null;
+  /** Quatt entities by role (supply_temp, return_temp, heat_power, boiler_heat_power). */
+  quatt?: Record<string, string>;
 }
 
-export type SeriesKey = "setpoint" | "measured" | "target" | "basis" | "compare";
+export type SeriesKey =
+  | "setpoint"
+  | "measured"
+  | "target"
+  | "basis"
+  | "compare"
+  | "supply"
+  | "return"
+  | "heat_power"
+  | "boiler_power";
 
 export interface HybridLine {
   key: SeriesKey;
   points: [number, number | null][];
+  /** 0: temperature axis, 1: power axis (W). */
+  axis: 0 | 1;
+}
+
+const QUATT_LINES: [SeriesKey, string, 0 | 1][] = [
+  ["supply", "supply_temp", 0],
+  ["return", "return_temp", 0],
+  ["heat_power", "heat_power", 1],
+  ["boiler_power", "boiler_heat_power", 1],
+];
+
+/** Entity ids to ask the history for. */
+export function hybridHistoryIds(ids: HybridChartIds): string[] {
+  const quatt = QUATT_LINES.map(([, role]) => ids.quatt?.[role]).filter((e): e is string => !!e);
+  return [ids.master, ids.target, ids.basis, ...(ids.compare ? [ids.compare] : []), ...quatt];
 }
 
 /** Sensor entity ids for a RoomMind domain (`roommind` upstream, the fork's domain otherwise). */
@@ -55,12 +81,17 @@ function points(
 export function buildHybridLines(history: HistoryResponse, ids: HybridChartIds): HybridLine[] {
   const master = history[ids.master];
   const lines: HybridLine[] = [
-    { key: "setpoint", points: points(master, (st) => st.a?.temperature) },
-    { key: "measured", points: points(master, (st) => st.a?.current_temperature) },
-    { key: "target", points: points(history[ids.target], (st) => st.s) },
-    { key: "basis", points: points(history[ids.basis], (st) => st.s) },
+    { key: "setpoint", axis: 0, points: points(master, (st) => st.a?.temperature) },
+    { key: "measured", axis: 0, points: points(master, (st) => st.a?.current_temperature) },
+    { key: "target", axis: 0, points: points(history[ids.target], (st) => st.s) },
+    { key: "basis", axis: 0, points: points(history[ids.basis], (st) => st.s) },
   ];
-  if (ids.compare)
-    lines.push({ key: "compare", points: points(history[ids.compare], (st) => st.s) });
+  if (ids.compare) {
+    lines.push({ key: "compare", axis: 0, points: points(history[ids.compare], (st) => st.s) });
+  }
+  for (const [key, role, axis] of QUATT_LINES) {
+    const eid = ids.quatt?.[role];
+    if (eid) lines.push({ key, axis, points: points(history[eid], (st) => st.s) });
+  }
   return lines.filter((line) => line.points.some(([, v]) => v !== null));
 }

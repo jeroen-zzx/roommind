@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildHybridLines, hybridSensorIds } from "./hybrid-analytics";
+import { buildHybridLines, hybridHistoryIds, hybridSensorIds } from "./hybrid-analytics";
 
 describe("buildHybridLines", () => {
   const ids = {
@@ -37,5 +37,30 @@ describe("buildHybridLines", () => {
 
   it("builds sensor ids from the domain", () => {
     expect(hybridSensorIds("roommind").status).toBe("sensor.roommind_hybrid_master_status");
+  });
+});
+
+describe("Quatt lines", () => {
+  it("adds supply on the temperature axis and heat power on the power axis", () => {
+    const ids = {
+      master: "climate.master",
+      ...hybridSensorIds("roommind_hybrid"),
+      quatt: { supply_temp: "sensor.supply", heat_power: "sensor.hp_heat" },
+    };
+    expect(hybridHistoryIds(ids)).toEqual([
+      "climate.master",
+      ids.target,
+      ids.basis,
+      "sensor.supply",
+      "sensor.hp_heat",
+    ]);
+    const lines = buildHybridLines(
+      { "sensor.supply": [{ s: "38.5", lu: 100 }], "sensor.hp_heat": [{ s: "4200", lu: 100 }] },
+      ids,
+    );
+    expect(lines.map((l) => [l.key, l.axis])).toEqual([
+      ["supply", 0],
+      ["heat_power", 1],
+    ]);
   });
 });
