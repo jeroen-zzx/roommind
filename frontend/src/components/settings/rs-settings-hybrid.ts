@@ -167,6 +167,7 @@ export class RsSettingsHybrid extends RsSettingsBase {
 
       ${this._renderInstallation(l)} ${this._renderMaster(l)} ${this._renderGroups(l)}
       ${this._renderSensors(l)} ${this._renderEscalation(l)}
+      ${cfg.system_mode !== "boiler_only" ? this._renderCirculation(l) : nothing}
       ${cfg.system_mode === "hybrid_heat_pump" ? this._renderEconomic(l) : nothing}
       ${this._renderAnalytics(l)}
     `;
@@ -186,6 +187,8 @@ export class RsSettingsHybrid extends RsSettingsBase {
         : `${formatTempLocale(v, this.hass)}\u00a0${tempUnit(this.hass)}`;
     const errors = d.metadata?.errors ?? [];
     const ignored = (d.metadata?.ignored_entities as string[] | undefined) ?? [];
+    const circEntity = d.metadata?.circulation_entity as string | null | undefined;
+    const circMinutes = Math.round(Number(d.metadata?.circulation_minutes_today ?? 0));
     return html`<div class="status" role="status">
       <div class="status-head">
         <strong>${localize(d.active ? "hybrid.status_active" : "hybrid.status_idle", l)}</strong>
@@ -218,6 +221,18 @@ export class RsSettingsHybrid extends RsSettingsBase {
               ${localize("hybrid.status_ignored", l, {
                 names: ignored.map((e) => this._name(e)).join(", "),
               })}
+            </p>`
+          : nothing
+      }
+      ${
+        this.hybridMaster.circulation.trvs.length && this.hybridMaster.system_mode !== "boiler_only"
+          ? html`<p class="note">
+              ${
+                circEntity
+                  ? localize("hybrid.circulation.status_open", l, { name: this._name(circEntity) })
+                  : localize("hybrid.circulation.status_closed", l)
+              }
+              · ${localize("hybrid.circulation.minutes_today", l, { minutes: String(circMinutes) })}
             </p>`
           : nothing
       }
@@ -408,6 +423,66 @@ export class RsSettingsHybrid extends RsSettingsBase {
         .secondary=${groups.length ? "" : localize("hybrid.no_groups", l)}
         @row-click=${this._addGroup}
       ></rs-list-row>
+    </div>`;
+  }
+
+  /** Candidates for circulation: any free climate entity, demand-group TRVs included. */
+  private _freeForCirculation = (entity: { entity_id: string }) => {
+    const id = entity.entity_id;
+    const cfg = this.hybridMaster;
+    return (
+      id !== cfg.master_thermostat &&
+      !cfg.master_zone_trvs.includes(id) &&
+      !cfg.circulation.trvs.includes(id) &&
+      !id.startsWith("climate.roommind") &&
+      !roomDeviceEntities(this.rooms).has(id)
+    );
+  };
+
+  private _updateCirculation(patch: Partial<HybridMasterSettings["circulation"]>) {
+    this._update({ circulation: { ...this.hybridMaster.circulation, ...patch } });
+  }
+
+  private _renderCirculation(l: string) {
+    const circ = this.hybridMaster.circulation;
+    const minutes = localize("hybrid.unit_minutes", l);
+    return html`<div class="settings-section">
+      <h3 class="section-title">
+        ${localize("hybrid.section_circulation", l)}
+        <rs-info-icon .text=${localize("hybrid.circulation.hint", l)}></rs-info-icon>
+      </h3>
+      <p class="note">${localize("hybrid.circulation.intro", l)}</p>
+      ${this._entityList(
+        l,
+        circ.trvs,
+        (list) => this._updateCirculation({ trvs: list }),
+        "hybrid.add_trv",
+        this._freeForCirculation,
+      )}
+      ${
+        circ.trvs.length
+          ? html`${numberRow({
+              hass: this.hass,
+              label: localize("hybrid.circulation.open_delay", l),
+              info: localize("hybrid.circulation.open_delay_hint", l),
+              unit: minutes,
+              min: 0,
+              max: 60,
+              value: circ.open_delay_minutes,
+              onChange: (v) => this._updateCirculation({ open_delay_minutes: v }),
+            })}
+            ${numberRow({
+              hass: this.hass,
+              label: localize("hybrid.circulation.close_delay", l),
+              info: localize("hybrid.circulation.close_delay_hint", l),
+              unit: minutes,
+              min: 0,
+              max: 60,
+              value: circ.close_delay_minutes,
+              onChange: (v) => this._updateCirculation({ close_delay_minutes: v }),
+            })}`
+          : nothing
+      }
     </div>`;
   }
 

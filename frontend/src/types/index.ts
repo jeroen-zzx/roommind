@@ -329,6 +329,12 @@ export interface HybridEconomicBoost {
   boiler_efficiency: number;
 }
 
+export interface HybridCirculation {
+  trvs: string[];
+  open_delay_minutes: number;
+  close_delay_minutes: number;
+}
+
 export interface HybridMasterSettings {
   enabled: boolean;
   dry_run: boolean;
@@ -344,6 +350,7 @@ export interface HybridMasterSettings {
   demand_groups: HybridDemandGroup[];
   escalation: HybridEscalation;
   economic_boost: HybridEconomicBoost;
+  circulation: HybridCirculation;
 }
 
 /** Answer of roommind/hybrid_master/status. */

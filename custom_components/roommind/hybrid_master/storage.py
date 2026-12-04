@@ -67,6 +67,11 @@ def serialize_hybrid_master_config(config: HybridMasterConfig) -> dict[str, Any]
             "gas_kwh_per_m3": float(config.economic_boost.gas_kwh_per_m3),
             "boiler_efficiency": float(config.economic_boost.boiler_efficiency),
         },
+        "circulation": {
+            "trvs": list(config.circulation.trvs),
+            "open_delay_minutes": int(config.circulation.open_delay_minutes),
+            "close_delay_minutes": int(config.circulation.close_delay_minutes),
+        },
     }
 
 

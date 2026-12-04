@@ -1342,5 +1342,15 @@
   "hybrid.analytics.measured": "Measured at master",
   "hybrid.analytics.target": "Hybrid Master target",
   "hybrid.analytics.basis": "Basis",
-  "hybrid.analytics.compare": "Comparison"
+  "hybrid.analytics.compare": "Comparison",
+  "hybrid.section_circulation": "Circulation (heat pump)",
+  "hybrid.circulation.intro": "TRVs that may be opened fully when no radiator is open, so the heat pump always has flow. They do not ask for heat while they are held open.",
+  "hybrid.circulation.hint": "With a heat pump (hybrid or heat pump only) at least one radiator must be open. When none is open for the open delay, the first available TRV of this list is set to its maximum. Once another radiator has been open for the close delay, it gets its own setpoint back. A TRV here may also be in a demand group, but not be a device of a RoomMind room. Empty list: off.",
+  "hybrid.circulation.open_delay": "Open after",
+  "hybrid.circulation.open_delay_hint": "No radiator open for this long: open a circulation TRV.",
+  "hybrid.circulation.close_delay": "Release after",
+  "hybrid.circulation.close_delay_hint": "Another radiator open for this long: the circulation TRV gets its own setpoint back.",
+  "hybrid.circulation.status_open": "Circulation: {name} held open",
+  "hybrid.circulation.status_closed": "Circulation: not needed",
+  "hybrid.circulation.minutes_today": "open {minutes} min today"
 }

@@ -10,6 +10,7 @@ Hybrid Master is off.
 - `sensor.<domain>_hybrid_master_basis`   the master's own (schedule) setpoint
 - `sensor.<domain>_hybrid_master_status`  reason of the last decision, details as attributes
 - `sensor.<domain>_hybrid_master_demand`  number of TRVs asking for heat
+- `sensor.<domain>_hybrid_master_circulation`  circulation TRV held open, or `none`
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from ..const import DOMAIN
 from .models import HybridMasterDecision
 
-SENSOR_KEYS = ("target", "basis", "status", "demand")
+SENSOR_KEYS = ("target", "basis", "status", "demand", "circulation")
 
 
 def sensor_values(decision: HybridMasterDecision) -> dict[str, Any]:
@@ -32,6 +33,7 @@ def sensor_values(decision: HybridMasterDecision) -> dict[str, Any]:
         "basis": decision.tado_basis,
         "status": decision.reason,
         "demand": len(decision.demanding_entities),
+        "circulation": (decision.metadata or {}).get("circulation_entity") or "none",
     }
 
 
@@ -48,6 +50,10 @@ def status_attributes(decision: HybridMasterDecision) -> dict[str, Any]:
         "throttled": bool(meta.get("throttled", False)),
         "demanding_entities": list(decision.demanding_entities),
         "ignored_entities": list(meta.get("ignored_entities") or []),
+        "circulation_entity": meta.get("circulation_entity"),
+        "circulation_reason": meta.get("circulation_reason"),
+        "circulation_open_since": meta.get("circulation_open_since"),
+        "circulation_minutes_today": meta.get("circulation_minutes_today", 0),
     }
 
 
@@ -67,6 +73,7 @@ class HybridMasterSensor(CoordinatorEntity, SensorEntity):
             "basis": "mdi:thermometer",
             "status": "mdi:information-outline",
             "demand": "mdi:radiator",
+            "circulation": "mdi:pipe-valve",
         }[key]
         if key in ("target", "basis"):
             self._attr_device_class = SensorDeviceClass.TEMPERATURE
@@ -93,9 +100,12 @@ class HybridMasterSensor(CoordinatorEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         manager = self._manager()
-        if self._key != "status" or manager is None:
+        if manager is None or self._key not in ("status", "circulation"):
             return None
-        return status_attributes(manager.last_decision)
+        attrs = status_attributes(manager.last_decision)
+        if self._key == "circulation":
+            return {k: v for k, v in attrs.items() if k.startswith("circulation_")}
+        return attrs
 
 
 def hybrid_master_sensors(coordinator: Any) -> list[SensorEntity]:

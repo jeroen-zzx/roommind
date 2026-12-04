@@ -137,5 +137,15 @@
   "hybrid.analytics.measured": "Gemeten bij hoofdthermostaat",
   "hybrid.analytics.target": "Doel Hybrid Master",
   "hybrid.analytics.basis": "Basis",
-  "hybrid.analytics.compare": "Vergelijking"
+  "hybrid.analytics.compare": "Vergelijking",
+  "hybrid.section_circulation": "Circulatie (warmtepomp)",
+  "hybrid.circulation.intro": "TRV's die helemaal open mogen als er geen enkele radiator open staat, zodat de warmtepomp altijd doorstroming heeft. Ze vragen geen warmte zolang ze opengezet zijn.",
+  "hybrid.circulation.hint": "Met een warmtepomp (hybride of alleen warmtepomp) moet er altijd minstens één radiator open staan. Staat er geen enkele open gedurende de openvertraging, dan wordt de eerste beschikbare TRV uit deze lijst op zijn maximum gezet. Staat er weer een andere radiator open gedurende de vrijgeefvertraging, dan krijgt hij zijn eigen setpoint terug. Een TRV hier mag ook in een vraaggroep staan, maar geen apparaat van een RoomMind-kamer zijn. Lege lijst: uit.",
+  "hybrid.circulation.open_delay": "Openen na",
+  "hybrid.circulation.open_delay_hint": "Zo lang geen radiator open: een circulatie-TRV openzetten.",
+  "hybrid.circulation.close_delay": "Vrijgeven na",
+  "hybrid.circulation.close_delay_hint": "Zo lang een andere radiator open: de circulatie-TRV krijgt zijn eigen setpoint terug.",
+  "hybrid.circulation.status_open": "Circulatie: {name} staat open",
+  "hybrid.circulation.status_closed": "Circulatie: niet nodig",
+  "hybrid.circulation.minutes_today": "vandaag {minutes} min open"
 }

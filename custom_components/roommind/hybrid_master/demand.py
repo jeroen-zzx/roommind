@@ -63,6 +63,7 @@ def evaluate_trv_demand_groups(
     *,
     fast_group_names: set[str] | None = None,
     max_room_target: float | None = None,
+    exclude: set[str] | None = None,
 ) -> DemandEvaluationResult:
     """Evaluate all configured TRV demand groups against Home Assistant states.
 
@@ -72,7 +73,7 @@ def evaluate_trv_demand_groups(
 
     A setpoint above `max_room_target` (a TRV in boost or forced fully open, e.g. 35 °C) is not
     a comfort target: such a TRV is ignored for demand and for the highest target, otherwise
-    it would ask for heat forever.
+    it would ask for heat forever. TRVs in `exclude` (a circulation TRV held open) are skipped.
     """
     fast_names = fast_group_names if fast_group_names is not None else {"precision_rooms"}
     result = DemandEvaluationResult()
@@ -85,6 +86,8 @@ def evaluate_trv_demand_groups(
 
         group_triggered = False
         for entity_id in group.trvs:
+            if exclude and entity_id in exclude:
+                continue
             state = hass.states.get(entity_id) if hass is not None else None
             if state is None or str(getattr(state, "state", "")).lower() in _UNAVAILABLE_STATES:
                 result.readings.append(

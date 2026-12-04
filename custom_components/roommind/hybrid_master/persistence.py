@@ -8,9 +8,10 @@ Assistant's own Store (saves are coalesced, so a write per cycle is cheap).
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
+from .circulation import CirculationState
 from .escalation import EscalationState
 
 STATE_VERSION = 1
@@ -72,6 +73,54 @@ def state_from_dict(raw: Any) -> EscalationState:
     return state
 
 
+_CIRC_DATETIME_FIELDS = ("opened_at", "no_flow_since", "flow_since", "last_tick")
+_CIRC_FLOAT_FIELDS = ("restore_setpoint", "forced_setpoint", "open_seconds_today")
+_CIRC_STR_FIELDS = ("forced_entity", "restore_hvac_mode")
+
+
+def circulation_to_dict(state: CirculationState) -> dict[str, Any]:
+    """JSON-safe snapshot of the circulation state (which TRV is held open, what to restore)."""
+    data: dict[str, Any] = {name: getattr(state, name) for name in _CIRC_FLOAT_FIELDS + _CIRC_STR_FIELDS}
+    data.update({name: _iso(getattr(state, name)) for name in _CIRC_DATETIME_FIELDS})
+    data["day"] = state.day.isoformat() if state.day else None
+    return data
+
+
+def circulation_from_dict(raw: Any) -> CirculationState:
+    """Rebuild the circulation state; anything missing or malformed gets its default."""
+    state = CirculationState()
+    if not isinstance(raw, dict):
+        return state
+    for name in _CIRC_FLOAT_FIELDS:
+        value = _parse_float(raw.get(name))
+        if value is not None or name != "open_seconds_today":
+            setattr(state, name, value)
+    for name in _CIRC_STR_FIELDS:
+        value = raw.get(name)
+        setattr(state, name, value if isinstance(value, str) and value else None)
+    for name in _CIRC_DATETIME_FIELDS:
+        setattr(state, name, _parse_dt(raw.get(name)))
+    day = raw.get("day")
+    if isinstance(day, str):
+        try:
+            state.day = date.fromisoformat(day)
+        except ValueError:
+            state.day = None
+    return state
+
+
+def snapshot(escalation: EscalationState, circulation: CirculationState) -> dict[str, Any]:
+    """What is stored: escalation and circulation state."""
+    return {"escalation": state_to_dict(escalation), "circulation": circulation_to_dict(circulation)}
+
+
+def restore(raw: Any) -> tuple[EscalationState, CirculationState]:
+    """Inverse of `snapshot`; also reads the earlier format (escalation fields at top level)."""
+    if isinstance(raw, dict) and "escalation" in raw:
+        return state_from_dict(raw.get("escalation")), circulation_from_dict(raw.get("circulation"))
+    return state_from_dict(raw), CirculationState()
+
+
 class EscalationStateStore:
     """Load once, save (delayed) after each cycle."""
 
@@ -80,9 +129,9 @@ class EscalationStateStore:
 
         self._store: Any = Store(hass, STATE_VERSION, f"{domain}_hybrid_master_state")
 
-    async def async_load(self) -> EscalationState:
-        return state_from_dict(await self._store.async_load())
+    async def async_load(self) -> tuple[EscalationState, CirculationState]:
+        return restore(await self._store.async_load())
 
-    def schedule_save(self, state: EscalationState) -> None:
-        snapshot = state_to_dict(state)
-        self._store.async_delay_save(lambda: snapshot, SAVE_DELAY_SECONDS)
+    def schedule_save(self, escalation: EscalationState, circulation: CirculationState) -> None:
+        data = snapshot(escalation, circulation)
+        self._store.async_delay_save(lambda: data, SAVE_DELAY_SECONDS)

@@ -1,6 +1,6 @@
 """One controller per device: Hybrid Master versus RoomMind rooms.
 
-Hybrid Master *writes* the master thermostat and the master-zone TRVs. A RoomMind room that
+Hybrid Master *writes* the master thermostat, the master-zone TRVs and the circulation TRVs. A RoomMind room that
 also drives one of them would fight it every cycle, so such a device may be in only one of the
 two. The TRVs in demand groups are only *read* and may be room devices as usual.
 Pure functions (no Home Assistant imports), used by websocket_api.py and schema.py.
@@ -14,11 +14,11 @@ from .models import HybridMasterConfig
 
 
 def hybrid_written_entities(raw_settings: Any) -> set[str]:
-    """Entities an enabled Hybrid Master writes to (master thermostat and master-zone TRVs)."""
+    """Entities an enabled Hybrid Master writes to (master thermostat, master-zone and circulation TRVs)."""
     config = HybridMasterConfig.from_dict(raw_settings if isinstance(raw_settings, dict) else None)
     if not config.enabled:
         return set()
-    written = set(config.master_zone_trvs)
+    written = set(config.master_zone_trvs) | set(config.circulation.trvs)
     if config.master_thermostat:
         written.add(config.master_thermostat)
     return written

@@ -90,6 +90,16 @@ _ECONOMIC = vol.Schema(
     }
 )
 
+MAX_CIRCULATION_TRVS = 10
+
+_CIRCULATION = vol.Schema(
+    {
+        vol.Optional("trvs"): vol.All([str], vol.Length(max=MAX_CIRCULATION_TRVS)),
+        vol.Optional("open_delay_minutes"): _range(int, 0, 60),
+        vol.Optional("close_delay_minutes"): _range(int, 0, 60),
+    }
+)
+
 HYBRID_MASTER_SCHEMA = vol.Schema(
     {
         vol.Optional("enabled"): bool,
@@ -106,6 +116,7 @@ HYBRID_MASTER_SCHEMA = vol.Schema(
         vol.Optional("demand_groups"): vol.All([_DEMAND_GROUP], vol.Length(max=MAX_DEMAND_GROUPS)),
         vol.Optional("escalation"): _ESCALATION,
         vol.Optional("economic_boost"): _ECONOMIC,
+        vol.Optional("circulation"): _CIRCULATION,
     }
 )
 
@@ -150,6 +161,18 @@ def _check_roles(config: HybridMasterConfig) -> None:
         for trv in group.trvs:
             claim(trv, f"demand group '{group.name}'")
 
+    # Circulation TRVs may also be in a demand group (they are left out of demand while held
+    # open), but not be the master thermostat or a master-zone TRV.
+    circulation: set[str] = set()
+    for trv in config.circulation.trvs:
+        if trv in circulation:
+            raise HybridMasterSettingsError("duplicate_entity", f"'{trv}' is listed twice as circulation TRV")
+        if seen.get(trv) in ("master_thermostat", "master_zone_trv"):
+            raise HybridMasterSettingsError(
+                "duplicate_entity", f"'{trv}' is used as {seen[trv]} and as circulation TRV"
+            )
+        circulation.add(trv)
+
 
 def normalize_hybrid_master_settings(raw: Any, rooms: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """Validate raw settings from the frontend and return the dict to store.
@@ -179,6 +202,8 @@ def normalize_hybrid_master_settings(raw: Any, rooms: dict[str, dict[str, Any]] 
     for group in config.demand_groups:
         for trv in group.trvs:
             _check_entity(trv, CLIMATE_DOMAINS, f"demand group '{group.name}'")
+    for trv in config.circulation.trvs:
+        _check_entity(trv, CLIMATE_DOMAINS, "circulation")
     _check_roles(config)
 
     normalized = serialize_hybrid_master_config(config)

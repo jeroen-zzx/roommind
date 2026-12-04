@@ -95,3 +95,23 @@ def test_status_is_json_safe():
     assert status["running"] is True
     assert status["decision"]["reason"] == "idle"
     assert status["state"]["last_written_at"] is None
+
+
+@pytest.mark.parametrize(
+    ("trvs", "code"),
+    [
+        ([MASTER], "duplicate_entity"),
+        ([LIVING_TRV], "duplicate_entity"),
+        (["climate.hall", "climate.hall"], "duplicate_entity"),
+        (["sensor.not_a_trv"], "invalid_entity"),
+    ],
+)
+def test_invalid_circulation_trvs_are_rejected(trvs, code):
+    with pytest.raises(HybridMasterSettingsError) as err:
+        normalize_hybrid_master_settings({**_valid(), "circulation": {"trvs": trvs}})
+    assert err.value.code == code
+
+
+def test_circulation_trv_may_also_be_in_a_demand_group():
+    out = normalize_hybrid_master_settings({**_valid(), "circulation": {"trvs": [BED_TRV], "open_delay_minutes": 3}})
+    assert out["circulation"] == {"trvs": [BED_TRV], "open_delay_minutes": 3, "close_delay_minutes": 5}

@@ -47,6 +47,7 @@ export const DEFAULT_HYBRID_MASTER: HybridMasterSettings = {
     gas_kwh_per_m3: 9.77,
     boiler_efficiency: 0.95,
   },
+  circulation: { trvs: [], open_delay_minutes: 5, close_delay_minutes: 5 },
 };
 
 /** Stored (possibly partial or missing) settings merged over the defaults. */
@@ -62,6 +63,11 @@ export function withHybridDefaults(raw: unknown): HybridMasterSettings {
     demand_groups: (r.demand_groups ?? []).map((g) => ({ ...g, trvs: [...(g.trvs ?? [])] })),
     escalation: { ...DEFAULT_HYBRID_MASTER.escalation, ...(r.escalation ?? {}) },
     economic_boost: { ...DEFAULT_HYBRID_MASTER.economic_boost, ...(r.economic_boost ?? {}) },
+    circulation: {
+      ...DEFAULT_HYBRID_MASTER.circulation,
+      ...(r.circulation ?? {}),
+      trvs: [...(r.circulation?.trvs ?? [])],
+    },
   };
 }
 
@@ -85,6 +91,7 @@ export function hybridForSave(cfg: HybridMasterSettings): HybridMasterSettings {
     compare_entity: ent(cfg.compare_entity),
     master_zone_trvs: cfg.master_zone_trvs.filter((t) => t),
     demand_groups: cfg.demand_groups.map((g) => ({ ...g, trvs: g.trvs.filter((t) => t) })),
+    circulation: { ...cfg.circulation, trvs: cfg.circulation.trvs.filter((t) => t) },
     economic_boost: {
       ...cfg.economic_boost,
       cop_sensor: ent(cfg.economic_boost.cop_sensor),
@@ -107,7 +114,7 @@ let loading: Promise<void> | null = null;
 export function hybridWrittenFrom(raw: unknown): Set<string> {
   const cfg = withHybridDefaults(raw);
   if (!cfg.enabled) return new Set();
-  const ids = new Set(cfg.master_zone_trvs.filter((t) => t));
+  const ids = new Set([...cfg.master_zone_trvs, ...cfg.circulation.trvs].filter((t) => t));
   if (cfg.master_thermostat) ids.add(cfg.master_thermostat);
   return ids;
 }
