@@ -16,9 +16,10 @@ import { localize, type TranslationKey } from "../../utils/localize";
 import { tempUnit } from "../../utils/temperature";
 import { panelBase } from "../../utils/panel-path";
 import { hybridSettings, loadHybridWritten } from "../../utils/hybrid-master";
-import type { HybridMasterStatus } from "../../types";
+import type { HybridHeatDay, HybridMasterStatus } from "../../types";
 import {
   buildHybridLines,
+  dayColumns,
   hybridHistoryIds,
   hybridSensorIds,
   type HistoryResponse,
@@ -56,6 +57,9 @@ export class RsAnalyticsHybrid extends LitElement {
   private _options: Record<string, unknown> = {};
   private _refreshTimer?: ReturnType<typeof setInterval>;
   private _quatt: Record<string, string> = {};
+  @state() private _days: HybridHeatDay[] = [];
+  private _daySeries: unknown[] = [];
+  private _dayOptions: Record<string, unknown> = {};
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -78,6 +82,7 @@ export class RsAnalyticsHybrid extends LitElement {
     if (changed.has("_lines") || changed.has("rangeStart") || changed.has("rangeEnd")) {
       this._buildChart();
     }
+    if (changed.has("_days")) this._buildDayChart();
   }
 
   protected updated(changed: PropertyValues): void {
@@ -99,13 +104,21 @@ export class RsAnalyticsHybrid extends LitElement {
     const ids = this._ids();
     if (!ids || !this.rangeStart || !this.rangeEnd) return;
     const request = ++this._request;
-    if (hybridSettings().heat_source_driver === "quatt_cic" && !Object.keys(this._quatt).length) {
+    if (hybridSettings().heat_source_driver === "quatt_cic") {
       try {
         const status = await this.hass.callWS<HybridMasterStatus>({
           type: "roommind/hybrid_master/status",
         });
         this._quatt = status.heat_source?.entities ?? {};
         ids.quatt = this._quatt;
+        const days = status.heat_source?.history ?? [];
+        // Only a new day changes the per-day chart; avoid a redraw otherwise.
+        if (
+          days.length !== this._days.length ||
+          days[days.length - 1]?.date !== this._days[this._days.length - 1]?.date
+        ) {
+          this._days = days;
+        }
       } catch (err) {
         // No Quatt lines then; the rest of the chart still works.
         // eslint-disable-next-line no-console
@@ -173,6 +186,64 @@ export class RsAnalyticsHybrid extends LitElement {
     };
   }
 
+  private _buildDayChart() {
+    const l = this.hass.language;
+    const cols = dayColumns(this._days);
+    this._daySeries = [
+      {
+        type: "bar",
+        stack: "heat",
+        name: localize("hybrid.analytics.day_hp", l),
+        data: cols.hp,
+        color: "#00bcd4",
+      },
+      {
+        type: "bar",
+        stack: "heat",
+        name: localize("hybrid.analytics.day_boiler", l),
+        data: cols.boiler,
+        color: "#795548",
+      },
+      {
+        type: "line",
+        name: localize("hybrid.analytics.day_heat_loss", l),
+        data: cols.wPerK,
+        yAxisIndex: 1,
+        color: "#e91e63",
+        connectNulls: false,
+        showSymbol: true,
+      },
+    ];
+    this._dayOptions = {
+      animation: false,
+      xAxis: { type: "category", data: cols.dates },
+      yAxis: [
+        { type: "value", min: 0, axisLabel: { formatter: "{value} kWh" } },
+        {
+          type: "value",
+          min: 0,
+          splitLine: { show: false },
+          axisLabel: { formatter: "{value} W/K" },
+        },
+      ],
+      tooltip: { trigger: "axis" },
+      legend: { show: true, top: 0, type: "scroll" },
+      grid: { top: 36, left: 8, right: 16, bottom: 8, containLabel: true },
+    };
+  }
+
+  private _renderDays(l: string) {
+    if (!this._days.length) return nothing;
+    return html`<h4>${localize("hybrid.analytics.days_title", l)}</h4>
+      <ha-chart-base
+        .hass=${this.hass}
+        .data=${this._daySeries}
+        .options=${this._dayOptions}
+        .height=${"240px"}
+        style="height: 240px; --chart-max-height: 240px"
+      ></ha-chart-base>`;
+  }
+
   private _name(entityId: string): string {
     return (this.hass.states[entityId]?.attributes?.friendly_name as string) || entityId;
   }
@@ -230,6 +301,7 @@ export class RsAnalyticsHybrid extends LitElement {
                 ></ha-chart-base>`
               : html`<p class="note">${localize("hybrid.analytics.no_data", l)}</p>`
         }
+        ${this._renderDays(l)}
       </div>
     </rs-list-card>`;
   }
@@ -242,6 +314,11 @@ export class RsAnalyticsHybrid extends LitElement {
       margin: 0 0 8px;
       font-size: 13px;
       color: var(--secondary-text-color);
+    }
+    h4 {
+      margin: 16px 0 4px;
+      font-size: 14px;
+      font-weight: 500;
     }
     .note {
       margin: 8px 0;

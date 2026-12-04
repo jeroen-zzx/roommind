@@ -51,6 +51,7 @@ def status_attributes(decision: HybridMasterDecision) -> dict[str, Any]:
         "measured_temp": meta.get("measured_temp"),
         "throttled": bool(meta.get("throttled", False)),
         "demanding_entities": list(decision.demanding_entities),
+        "demanding_rooms": list(meta.get("demanding_rooms") or []),
         "ignored_entities": list(meta.get("ignored_entities") or []),
         "circulation_entities": list(meta.get("circulation_entities") or []),
         "circulation_reason": meta.get("circulation_reason"),
@@ -58,10 +59,14 @@ def status_attributes(decision: HybridMasterDecision) -> dict[str, Any]:
         "circulation_min_open": meta.get("circulation_min_open"),
         "circulation_minutes_today": meta.get("circulation_minutes_today", 0),
         "circulation_missing": bool(meta.get("circulation_missing", False)),
+        "circulation_flow_low": bool(meta.get("circulation_flow_low", False)),
         "heat_source": meta.get("heat_source"),
         "heat_loss_today": meta.get("heat_loss_today"),
         "heat_loss_yesterday": meta.get("heat_loss_yesterday"),
         "heat_delivered_yesterday_kwh": meta.get("heat_delivered_yesterday_kwh"),
+        # Yesterday's figures (energy split, COP, starts, health notes), see heat_source.py.
+        "heat_day_yesterday": meta.get("heat_day_yesterday"),
+        "heat_pump_starts_today": meta.get("heat_pump_starts_today"),
     }
 
 

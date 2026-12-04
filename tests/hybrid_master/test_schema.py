@@ -114,4 +114,10 @@ def test_invalid_circulation_trvs_are_rejected(trvs, code):
 
 def test_circulation_trv_may_also_be_in_a_demand_group():
     out = normalize_hybrid_master_settings({**_valid(), "circulation": {"trvs": [BED_TRV], "open_delay_minutes": 3}})
-    assert out["circulation"] == {"trvs": [BED_TRV], "open_delay_minutes": 3, "close_delay_minutes": 5, "min_open": 2}
+    assert out["circulation"] == {
+        "trvs": [BED_TRV],
+        "open_delay_minutes": 3,
+        "close_delay_minutes": 5,
+        "min_open": 2,
+        "min_flow_lph": 0,
+    }

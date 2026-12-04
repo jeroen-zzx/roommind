@@ -89,6 +89,20 @@ class CirculationConfig:
     close_delay_minutes: int = 5
     # At least this many radiators must be open (circulation TRVs fill the gap).
     min_open: int = 2
+    # Flow check (heat_source.py): while the heat pump runs and the measured flow stays below
+    # this many litres per hour, one more radiator is kept open. 0 = off.
+    min_flow_lph: int = 0
+
+
+@dataclass
+class RoomDemandConfig:
+    """Heat demand from the rooms RoomMind controls (room_demand.py)."""
+
+    enabled: bool = True
+    # A heating room counts once its heating power (0-100 %) reaches this.
+    min_power: int = 10
+    # Areas whose heat demand Hybrid Master ignores (e.g. the master's own room).
+    exclude_rooms: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -111,6 +125,7 @@ class HybridMasterConfig:
     escalation: EscalationConfig = field(default_factory=EscalationConfig)
     economic_boost: EconomicBoostConfig = field(default_factory=EconomicBoostConfig)
     circulation: CirculationConfig = field(default_factory=CirculationConfig)
+    room_demand: RoomDemandConfig = field(default_factory=RoomDemandConfig)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any] | None) -> HybridMasterConfig:
@@ -171,6 +186,13 @@ class HybridMasterConfig:
             open_delay_minutes=int(circ_raw.get("open_delay_minutes", 5)),
             close_delay_minutes=int(circ_raw.get("close_delay_minutes", 5)),
             min_open=int(circ_raw.get("min_open", 2)),
+            min_flow_lph=int(circ_raw.get("min_flow_lph", 0)),
+        )
+        room_raw = raw.get("room_demand") or {}
+        room_demand = RoomDemandConfig(
+            enabled=bool(room_raw.get("enabled", True)),
+            min_power=int(room_raw.get("min_power", 10)),
+            exclude_rooms=[str(a) for a in (room_raw.get("exclude_rooms") or []) if a],
         )
 
         return cls(
@@ -189,6 +211,7 @@ class HybridMasterConfig:
             escalation=escalation,
             economic_boost=economic_boost,
             circulation=circulation,
+            room_demand=room_demand,
         )
 
 

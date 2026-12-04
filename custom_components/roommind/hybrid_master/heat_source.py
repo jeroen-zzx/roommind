@@ -8,7 +8,11 @@ key, so nothing has to be picked by hand. What it uses them for:
   heat pump and boiler heat power, COP;
 - fallbacks: the outdoor temperature, and COP / electricity / gas price for the economic boost,
   when those are not set explicitly;
-- the heat loss of the house in W/K: heat delivered ÷ (indoor − outdoor), per day.
+- the heat loss of the house in W/K: heat delivered ÷ (indoor − outdoor), per day;
+- daily figures kept for 90 days: heat pump / boiler / electric energy, daily COP, boiler share,
+  heat pump starts and average run, average outdoor and supply temperature, with heuristic
+  health notes (short cycling, supply temperature high for the outdoor temperature);
+- the flow check for circulation (``flow_too_low``).
 
 Pure functions; the manager reads the registry and the states.
 """
@@ -16,7 +20,7 @@ Pure functions; the manager reads the registry and the states.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -157,18 +161,49 @@ def read_heat_source(get_state: Callable[[str], Any], entities: dict[str, str]) 
     return reading
 
 
-# ---- heat loss -------------------------------------------------------------------------------
+# ---- flow check -----------------------------------------------------------------------------
+
+HEAT_PUMP_RUNNING_MODES = {2, 3}
+
+
+def heat_pump_running(reading: HeatSourceReading | None) -> bool:
+    """The heat pump delivers heat now (Quatt mode 2/3, or heat power without a mode)."""
+    if reading is None:
+        return False
+    if reading.mode is not None:
+        return reading.mode in HEAT_PUMP_RUNNING_MODES
+    return (reading.heat_power or 0.0) > 0
+
+
+def flow_too_low(reading: HeatSourceReading | None, min_flow_lph: int) -> bool:
+    """Too little water flows (l/h) while the heat pump runs; False when off or unknown."""
+    if min_flow_lph <= 0 or reading is None or reading.flow_rate is None:
+        return False
+    return heat_pump_running(reading) and reading.flow_rate < min_flow_lph
+
+
+# ---- daily figures: heat loss, energy split, health -----------------------------------------
 
 # A gap longer than this between two cycles (restart, outage) is not integrated.
 _MAX_STEP = timedelta(minutes=15)
 # A day needs at least this many kelvin-hours (indoor − outdoor) for a meaningful figure.
 _MIN_DEGREE_HOURS_DAY = 24.0
 _MIN_DEGREE_HOURS_TODAY = 4.0
+# Finished days kept for the trend (Analytics).
+HISTORY_DAYS = 90
+# Health heuristics (see docs/fork.md): many short heat pump runs, and a supply temperature
+# well above a rough heating curve (35 °C at 15 °C outdoor, +1 K per K colder).
+SHORT_CYCLE_MIN_STARTS = 6
+SHORT_CYCLE_MAX_AVG_RUN_MIN = 15.0
+SUPPLY_CURVE_BASE = 35.0
+SUPPLY_CURVE_BASE_OUTDOOR = 15.0
+SUPPLY_CURVE_SLOPE = 1.0
+SUPPLY_CURVE_MARGIN = 5.0
 
 
 @dataclass
 class HeatLossState:
-    """Per day: heat delivered (Wh) and kelvin-hours (K·h) of indoor − outdoor."""
+    """Today's running sums, yesterday's heat loss and the finished days (``history``)."""
 
     day: date | None = None
     heat_wh: float = 0.0
@@ -176,6 +211,106 @@ class HeatLossState:
     last_tick: datetime | None = None
     yesterday_w_per_k: float | None = None
     yesterday_heat_kwh: float | None = None
+    hp_wh: float = 0.0
+    boiler_wh: float = 0.0
+    elec_wh: float = 0.0
+    starts: int = 0
+    run_seconds: float = 0.0
+    running: bool = False
+    supply_kh: float = 0.0  # supply temperature × hours while the heat pump runs
+    outdoor_kh: float = 0.0
+    hours: float = 0.0
+    history: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _close_day(state: HeatLossState) -> dict[str, Any]:
+    """Figures of the finished day (also kept as ``yesterday_*``)."""
+    heat_kwh = round(state.heat_wh / 1000, 2)
+    w_per_k = round(state.heat_wh / state.degree_hours, 1) if state.degree_hours >= _MIN_DEGREE_HOURS_DAY else None
+    run_hours = state.run_seconds / 3600
+    record: dict[str, Any] = {
+        "date": state.day.isoformat() if state.day else None,
+        "w_per_k": w_per_k,
+        "heat_kwh": heat_kwh,
+        "hp_kwh": round(state.hp_wh / 1000, 2),
+        "boiler_kwh": round(state.boiler_wh / 1000, 2),
+        "elec_kwh": round(state.elec_wh / 1000, 2),
+        "cop": round(state.hp_wh / state.elec_wh, 2) if state.elec_wh >= 100 else None,
+        "boiler_share": round(100 * state.boiler_wh / state.heat_wh) if state.heat_wh >= 100 else None,
+        "starts": state.starts,
+        "avg_run_min": round(state.run_seconds / 60 / state.starts, 1) if state.starts else None,
+        "avg_outdoor": round(state.outdoor_kh / state.hours, 1) if state.hours >= 1 else None,
+        "avg_supply": round(state.supply_kh / run_hours, 1) if run_hours >= 0.5 else None,
+    }
+    record["health"] = health_notes(record)
+    return record
+
+
+def health_notes(record: dict[str, Any]) -> list[str]:
+    """Heuristic warnings for one day: ``short_cycling``, ``supply_high``."""
+    notes: list[str] = []
+    avg_run = record.get("avg_run_min")
+    if (
+        record.get("starts", 0) >= SHORT_CYCLE_MIN_STARTS
+        and avg_run is not None
+        and avg_run < SHORT_CYCLE_MAX_AVG_RUN_MIN
+    ):
+        notes.append("short_cycling")
+    supply, outdoor = record.get("avg_supply"), record.get("avg_outdoor")
+    if supply is not None and outdoor is not None:
+        curve = SUPPLY_CURVE_BASE + max(0.0, SUPPLY_CURVE_BASE_OUTDOOR - outdoor) * SUPPLY_CURVE_SLOPE
+        if supply > curve + SUPPLY_CURVE_MARGIN:
+            notes.append("supply_high")
+    return notes
+
+
+def update_daily(
+    state: HeatLossState,
+    now: datetime,
+    reading: HeatSourceReading | None,
+    indoor: float | None,
+    outdoor: float | None,
+) -> None:
+    """Integrate one cycle; at a new day the finished day goes to ``history`` and ``yesterday_*``."""
+    today = now.date()
+    if state.day != today:
+        if state.day is not None:
+            record = _close_day(state)
+            state.yesterday_heat_kwh = record["heat_kwh"]
+            state.yesterday_w_per_k = record["w_per_k"]
+            state.history = [*state.history, record][-HISTORY_DAYS:]
+        # Start the new day; keep what spans days (history, yesterday, a run past midnight).
+        kept = (state.history, state.yesterday_w_per_k, state.yesterday_heat_kwh, state.running)
+        for name, value in HeatLossState().__dict__.items():
+            setattr(state, name, value)
+        state.history, state.yesterday_w_per_k, state.yesterday_heat_kwh, state.running = kept
+        state.day = today
+    running = heat_pump_running(reading)
+    if running and not state.running:
+        state.starts += 1
+    state.running = running
+    previous, state.last_tick = state.last_tick, now
+    if previous is None or reading is None:
+        return
+    step = now - previous
+    if step <= timedelta(0) or step > _MAX_STEP:
+        return
+    hours = step.total_seconds() / 3600
+    heat = reading.total_heat_power
+    if heat is not None:
+        state.heat_wh += max(0.0, heat) * hours
+    state.hp_wh += max(0.0, reading.heat_power or 0.0) * hours
+    state.boiler_wh += max(0.0, reading.boiler_heat_power or 0.0) * hours
+    state.elec_wh += max(0.0, reading.electric_power or 0.0) * hours
+    if running:
+        state.run_seconds += step.total_seconds()
+        if reading.supply_temp is not None:
+            state.supply_kh += reading.supply_temp * hours
+    if outdoor is not None:
+        state.outdoor_kh += outdoor * hours
+        state.hours += hours
+    if heat is not None and indoor is not None and outdoor is not None:
+        state.degree_hours += (indoor - outdoor) * hours
 
 
 def update_heat_loss(
@@ -185,27 +320,8 @@ def update_heat_loss(
     indoor: float | None,
     outdoor: float | None,
 ) -> None:
-    """Integrate one cycle; at a new day the finished day becomes `yesterday`."""
-    today = now.date()
-    if state.day != today:
-        if state.day is not None:
-            state.yesterday_heat_kwh = round(state.heat_wh / 1000, 2)
-            state.yesterday_w_per_k = (
-                round(state.heat_wh / state.degree_hours, 1) if state.degree_hours >= _MIN_DEGREE_HOURS_DAY else None
-            )
-        state.day = today
-        state.heat_wh = 0.0
-        state.degree_hours = 0.0
-        state.last_tick = None
-    previous, state.last_tick = state.last_tick, now
-    if previous is None or heat_power_w is None or indoor is None or outdoor is None:
-        return
-    step = now - previous
-    if step <= timedelta(0) or step > _MAX_STEP:
-        return
-    hours = step.total_seconds() / 3600
-    state.heat_wh += max(0.0, heat_power_w) * hours
-    state.degree_hours += (indoor - outdoor) * hours
+    """Heat loss only (total heat power in W); see ``update_daily``."""
+    update_daily(state, now, HeatSourceReading(heat_power=heat_power_w), indoor, outdoor)
 
 
 def today_w_per_k(state: HeatLossState) -> float | None:
@@ -213,3 +329,11 @@ def today_w_per_k(state: HeatLossState) -> float | None:
     if state.degree_hours < _MIN_DEGREE_HOURS_TODAY:
         return None
     return round(state.heat_wh / state.degree_hours, 1)
+
+
+def yesterday_record(state: HeatLossState) -> dict[str, Any] | None:
+    """The last finished day, if it was yesterday."""
+    if not state.history or state.day is None:
+        return None
+    last = state.history[-1]
+    return last if last.get("date") == (state.day - timedelta(days=1)).isoformat() else None

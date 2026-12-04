@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 
 import pytest
 
@@ -167,7 +167,7 @@ async def test_manager_opens_circulation_trv_and_leaves_it_out_of_demand():
     manager = HybridMasterManager(hass, _cfg())
     decision = await manager.async_evaluate_and_apply(now=T0)
     hass.services.async_call.assert_any_call(
-        "climate", "set_temperature", {"entity_id": HALL, "temperature": 30.0}, blocking=False
+        "climate", "set_temperature", {"entity_id": HALL, "temperature": 30.0}, blocking=False, context=ANY
     )
     assert decision.metadata["circulation_entities"] == [HALL]
     # Held open at 30 °C, it must not count as a room asking for heat.
@@ -186,7 +186,7 @@ async def test_manager_hands_back_when_switched_off_and_writes_nothing_in_dry_ru
     hass.services.async_call.reset_mock()
     await manager.async_evaluate_and_apply(now=T0 + timedelta(minutes=1))
     hass.services.async_call.assert_any_call(
-        "climate", "set_temperature", {"entity_id": HALL, "temperature": 17.0}, blocking=False
+        "climate", "set_temperature", {"entity_id": HALL, "temperature": 17.0}, blocking=False, context=ANY
     )
 
     dry = HybridMasterManager(_hass({"temperature": 17.0, "current_temperature": 18.0}), _cfg(dry_run=True))

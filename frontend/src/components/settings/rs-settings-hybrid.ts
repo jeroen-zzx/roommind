@@ -13,6 +13,7 @@ import type {
   HybridEconomicBoost,
   HybridEscalation,
   HybridMasterSettings,
+  HybridHeatDay,
   HybridMasterStatus,
   RoomConfig,
 } from "../../types";
@@ -165,8 +166,8 @@ export class RsSettingsHybrid extends RsSettingsBase {
         ${cfg.enabled ? this._renderStatus(l) : nothing}
       </div>
 
-      ${this._renderInstallation(l)} ${this._renderMaster(l)} ${this._renderGroups(l)}
-      ${this._renderSensors(l)} ${this._renderEscalation(l)}
+      ${this._renderInstallation(l)} ${this._renderMaster(l)} ${this._renderRoomDemand(l)}
+      ${this._renderGroups(l)} ${this._renderSensors(l)} ${this._renderEscalation(l)}
       ${cfg.system_mode !== "boiler_only" ? this._renderCirculation(l) : nothing}
       ${cfg.system_mode === "hybrid_heat_pump" ? this._renderEconomic(l) : nothing}
       ${this._renderAnalytics(l)}
@@ -188,6 +189,8 @@ export class RsSettingsHybrid extends RsSettingsBase {
     const errors = d.metadata?.errors ?? [];
     const ignored = (d.metadata?.ignored_entities as string[] | undefined) ?? [];
     const circHeld = (d.metadata?.circulation_entities as string[] | undefined) ?? [];
+    const demandingRooms = (d.metadata?.demanding_rooms as string[] | undefined) ?? [];
+    const flowLow = Boolean(d.metadata?.circulation_flow_low);
     const circMinutes = Math.round(Number(d.metadata?.circulation_minutes_today ?? 0));
     const heatLossToday = d.metadata?.heat_loss_today as number | null | undefined;
     const heatLossYesterday = d.metadata?.heat_loss_yesterday as number | null | undefined;
@@ -212,6 +215,10 @@ export class RsSettingsHybrid extends RsSettingsBase {
         <dd>${temp(d.master_target)}</dd>
         <dt>${localize("hybrid.status_highest_secondary", l)}</dt>
         <dd>${temp(d.highest_secondary_target)}</dd>
+        <dt>${localize("hybrid.status_demanding_rooms", l)}</dt>
+        <dd>
+          ${demandingRooms.length ? demandingRooms.map((a) => this._areaName(a)).join(", ") : "–"}
+        </dd>
         <dt>${localize("hybrid.status_demanding", l)}</dt>
         <dd>
           ${d.demanding_entities.length ? d.demanding_entities.map((e) => this._name(e)).join(", ") : "–"}
@@ -237,6 +244,7 @@ export class RsSettingsHybrid extends RsSettingsBase {
                   : localize("hybrid.circulation.status_closed", l)
               }
               · ${localize("hybrid.circulation.minutes_today", l, { minutes: String(circMinutes) })}
+              ${flowLow ? html`· ${localize("hybrid.circulation.flow_low", l)}` : nothing}
             </p>`
           : nothing
       }
@@ -262,6 +270,12 @@ export class RsSettingsHybrid extends RsSettingsBase {
     return this._status?.heat_source?.entities ?? {};
   }
 
+  /** Unit of the Quatt flow sensor; the minimum flow is compared in that unit. */
+  private _flowUnit(): string {
+    const eid = this._quattEntities().flow_rate;
+    return ((eid && this.hass.states[eid]?.attributes?.unit_of_measurement) as string) || "l/h";
+  }
+
   private _quattLinked(): boolean {
     return Object.keys(this._quattEntities()).length > 0;
   }
@@ -273,6 +287,8 @@ export class RsSettingsHybrid extends RsSettingsBase {
     }
     const r = this._status?.heat_source?.reading;
     const count = Object.keys(this._quattEntities()).length;
+    const starts = this._status?.decision?.metadata?.heat_pump_starts_today as
+      number | null | undefined;
     const temp = (v: number | null | undefined) =>
       v == null ? "–" : `${formatTempLocale(v, this.hass)}\u00a0${tempUnit(this.hass)}`;
     const watt = (v: number | null | undefined) => (v == null ? "–" : `${Math.round(v)}\u00a0W`);
@@ -295,11 +311,42 @@ export class RsSettingsHybrid extends RsSettingsBase {
               <dt>${localize("hybrid.quatt.cop", l)}</dt>
               <dd>${r.cop == null ? "–" : r.cop.toFixed(1)}</dd>
               <dt>${localize("hybrid.quatt.flow", l)}</dt>
-              <dd>${r.flow_rate == null ? "–" : `${Math.round(r.flow_rate)}\u00a0l/h`}</dd>
+              <dd>
+                ${r.flow_rate == null ? "–" : `${Math.round(r.flow_rate)}\u00a0${this._flowUnit()}`}
+              </dd>
+              ${
+                starts != null
+                  ? html`<dt>${localize("hybrid.quatt.starts_today", l)}</dt>
+                      <dd>${starts}</dd>`
+                  : nothing
+              }
             </dl>`
           : nothing
       }
+      ${this._renderYesterday(l)}
     </div>`;
+  }
+
+  /** Yesterday's figures and health notes (heat_source.py). */
+  private _renderYesterday(l: string) {
+    const day = this._status?.decision?.metadata?.heat_day_yesterday as
+      HybridHeatDay | null | undefined;
+    if (!day) return nothing;
+    const num = (v: number | null | undefined, digits = 1) => (v == null ? "–" : v.toFixed(digits));
+    return html`<p class="note">
+        ${localize("hybrid.quatt.yesterday", l, {
+          hp: num(day.hp_kwh),
+          boiler: num(day.boiler_kwh),
+          share: day.boiler_share == null ? "–" : String(day.boiler_share),
+          cop: num(day.cop),
+          starts: String(day.starts),
+          run: num(day.avg_run_min, 0),
+        })}
+      </p>
+      ${day.health.map(
+        (note) =>
+          html`<p class="warn">${localize(`hybrid.quatt.health.${note}` as TranslationKey, l)}</p>`,
+      )}`;
   }
 
   /** "Empty: taken from the Quatt (<name>)" under a picker whose value Quatt can supply. */
@@ -519,7 +566,77 @@ export class RsSettingsHybrid extends RsSettingsBase {
     </div>`;
   }
 
-  /** Candidates for circulation: any free climate entity, demand-group TRVs included. */
+  // ---- demand from RoomMind rooms (room_demand.py) -----------------------------------------
+
+  private _updateRoomDemand(patch: Partial<HybridMasterSettings["room_demand"]>) {
+    this._update({ room_demand: { ...this.hybridMaster.room_demand, ...patch } });
+  }
+
+  private _areaName(areaId: string): string {
+    return this.hass.areas?.[areaId]?.name ?? areaId;
+  }
+
+  /** RoomMind rooms with TRVs: those can ask Hybrid Master for heat. */
+  private _roomsWithTrvs(): string[] {
+    return Object.entries(this.rooms)
+      .filter(([, room]) => (room.devices ?? []).some((d) => d.type === "trv"))
+      .map(([areaId]) => areaId)
+      .sort((a, b) => this._areaName(a).localeCompare(this._areaName(b)));
+  }
+
+  private _renderRoomDemand(l: string) {
+    const rd = this.hybridMaster.room_demand;
+    const rooms = this._roomsWithTrvs();
+    return html`<div class="settings-section">
+      <h3 class="section-title">
+        ${localize("hybrid.section_room_demand", l)}
+        <rs-info-icon .text=${localize("hybrid.room_demand.hint", l)}></rs-info-icon>
+      </h3>
+      <rs-list-row
+        switch
+        wrap
+        .heading=${localize("hybrid.room_demand.enabled", l)}
+        .secondary=${localize("hybrid.room_demand.enabled_secondary", l)}
+        .checked=${rd.enabled}
+        @toggle-changed=${(e: CustomEvent<boolean>) => this._updateRoomDemand({ enabled: e.detail })}
+      ></rs-list-row>
+      ${
+        rd.enabled
+          ? html`${numberRow({
+              hass: this.hass,
+              label: localize("hybrid.room_demand.min_power", l),
+              info: localize("hybrid.room_demand.min_power_hint", l),
+              unit: "%",
+              min: 0,
+              max: 100,
+              step: 5,
+              value: rd.min_power,
+              onChange: (v) => this._updateRoomDemand({ min_power: v }),
+            })}
+            ${
+              rooms.length
+                ? rooms.map(
+                    (areaId) =>
+                      html`<rs-list-row
+                        switch
+                        .heading=${this._areaName(areaId)}
+                        .checked=${!rd.exclude_rooms.includes(areaId)}
+                        @toggle-changed=${(e: CustomEvent<boolean>) =>
+                          this._updateRoomDemand({
+                            exclude_rooms: e.detail
+                              ? rd.exclude_rooms.filter((a) => a !== areaId)
+                              : [...rd.exclude_rooms, areaId],
+                          })}
+                      ></rs-list-row>`,
+                  )
+                : html`<p class="note">${localize("hybrid.room_demand.no_rooms", l)}</p>`
+            }`
+          : nothing
+      }
+    </div>`;
+  }
+
+  /** Candidates for circulation: any free climate entity, demand-group TRVs and room TRVs included. */
   private _freeForCirculation = (entity: { entity_id: string }) => {
     const id = entity.entity_id;
     const cfg = this.hybridMaster;
@@ -527,8 +644,7 @@ export class RsSettingsHybrid extends RsSettingsBase {
       id !== cfg.master_thermostat &&
       !cfg.master_zone_trvs.includes(id) &&
       !cfg.circulation.trvs.includes(id) &&
-      !id.startsWith("climate.roommind") &&
-      !roomDeviceEntities(this.rooms).has(id)
+      !id.startsWith("climate.roommind")
     );
   };
 
@@ -570,6 +686,21 @@ export class RsSettingsHybrid extends RsSettingsBase {
         value: circ.min_open,
         onChange: (v) => this._updateCirculation({ min_open: v }),
       })}
+      ${
+        this._quattEntities().flow_rate
+          ? numberRow({
+              hass: this.hass,
+              label: localize("hybrid.circulation.min_flow", l),
+              info: localize("hybrid.circulation.min_flow_hint", l),
+              unit: this._flowUnit(),
+              min: 0,
+              max: 3000,
+              step: 50,
+              value: circ.min_flow_lph,
+              onChange: (v) => this._updateCirculation({ min_flow_lph: v }),
+            })
+          : nothing
+      }
       ${
         circ.trvs.length
           ? html`${numberRow({

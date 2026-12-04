@@ -334,6 +334,7 @@ export interface HybridCirculation {
   open_delay_minutes: number;
   close_delay_minutes: number;
   min_open: number;
+  min_flow_lph: number;
 }
 
 export interface HybridMasterSettings {
@@ -352,6 +353,31 @@ export interface HybridMasterSettings {
   escalation: HybridEscalation;
   economic_boost: HybridEconomicBoost;
   circulation: HybridCirculation;
+  room_demand: HybridRoomDemand;
+}
+
+/** Heat demand from the rooms RoomMind controls (hybrid_master/room_demand.py). */
+export interface HybridRoomDemand {
+  enabled: boolean;
+  min_power: number;
+  exclude_rooms: string[];
+}
+
+/** One finished day (hybrid_master/heat_source.py). */
+export interface HybridHeatDay {
+  date: string;
+  w_per_k: number | null;
+  heat_kwh: number;
+  hp_kwh: number;
+  boiler_kwh: number;
+  elec_kwh: number;
+  cop: number | null;
+  boiler_share: number | null;
+  starts: number;
+  avg_run_min: number | null;
+  avg_outdoor: number | null;
+  avg_supply: number | null;
+  health: string[];
 }
 
 /** Answer of roommind/hybrid_master/status. */
@@ -391,6 +417,7 @@ export interface HybridMasterStatus {
   heat_source?: {
     entities: Record<string, string>;
     reading: HybridHeatSourceReading | null;
+    history?: HybridHeatDay[];
   };
   state?: {
     tado_basis: number | null;

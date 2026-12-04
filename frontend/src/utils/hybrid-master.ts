@@ -47,7 +47,14 @@ export const DEFAULT_HYBRID_MASTER: HybridMasterSettings = {
     gas_kwh_per_m3: 9.77,
     boiler_efficiency: 0.95,
   },
-  circulation: { trvs: [], open_delay_minutes: 5, close_delay_minutes: 5, min_open: 2 },
+  circulation: {
+    trvs: [],
+    open_delay_minutes: 5,
+    close_delay_minutes: 5,
+    min_open: 2,
+    min_flow_lph: 0,
+  },
+  room_demand: { enabled: true, min_power: 10, exclude_rooms: [] },
 };
 
 /** Stored (possibly partial or missing) settings merged over the defaults. */
@@ -67,6 +74,11 @@ export function withHybridDefaults(raw: unknown): HybridMasterSettings {
       ...DEFAULT_HYBRID_MASTER.circulation,
       ...(r.circulation ?? {}),
       trvs: [...(r.circulation?.trvs ?? [])],
+    },
+    room_demand: {
+      ...DEFAULT_HYBRID_MASTER.room_demand,
+      ...(r.room_demand ?? {}),
+      exclude_rooms: [...(r.room_demand?.exclude_rooms ?? [])],
     },
   };
 }
@@ -103,7 +115,8 @@ export function hybridForSave(cfg: HybridMasterSettings): HybridMasterSettings {
 
 // ---- one controller per device ------------------------------------------------------------
 // Hybrid Master writes the master thermostat and the master-zone TRVs; a RoomMind room must not
-// drive them as well (the backend refuses it too, hybrid_master/conflicts.py). The room pages
+// drive them as well (the backend refuses it too, hybrid_master/conflicts.py). Circulation TRVs
+// may be room devices: while one is held open RoomMind leaves it alone. The room pages
 // do not load the global settings, so this keeps a small cache of what Hybrid Master writes.
 
 let written: ReadonlySet<string> = new Set();
@@ -114,7 +127,7 @@ let loading: Promise<void> | null = null;
 export function hybridWrittenFrom(raw: unknown): Set<string> {
   const cfg = withHybridDefaults(raw);
   if (!cfg.enabled) return new Set();
-  const ids = new Set([...cfg.master_zone_trvs, ...cfg.circulation.trvs].filter((t) => t));
+  const ids = new Set(cfg.master_zone_trvs.filter((t) => t));
   if (cfg.master_thermostat) ids.add(cfg.master_thermostat);
   return ids;
 }
