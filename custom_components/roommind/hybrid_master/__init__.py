@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import logging
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 
-from ..const import DOMAIN
+from ..const import DOMAIN, make_roommind_context
+from ..utils.device_utils import get_trv_eids
 from .circulation import (
     CirculationAction,
     CirculationState,
@@ -30,9 +32,11 @@ from .heat_source import (
     HeatLossState,
     HeatSourceReading,
     discover_quatt_entities,
+    flow_too_low,
     read_heat_source,
     today_w_per_k,
-    update_heat_loss,
+    update_daily,
+    yesterday_record,
 )
 from .master_sync import SyncResult, async_sync_master_and_trvs
 from .models import (
@@ -47,6 +51,7 @@ from .models import (
     parse_float,
 )
 from .persistence import EscalationStateStore
+from .room_demand import RoomDemandResult, evaluate_room_demand
 
 _LOGGER = logging.getLogger(__name__)
 _UNAVAILABLE_STATES = {"unavailable", "unknown", "none", ""}
@@ -81,6 +86,9 @@ class HybridMasterManager:
         # Quatt entities by role (heat_source.py), refreshed now and then from the registry.
         self._quatt_entities: dict[str, str] = {}
         self._quatt_checked_at: float | None = None
+        # TRVs that are devices of a RoomMind room (from the last cycle's room config).
+        self._room_trvs: set[str] = set()
+        self._flow_low = False
         self.last_decision: HybridMasterDecision = HybridMasterDecision()
         # Escalation state survives restarts (persistence.py); only with a real Home Assistant.
         self._state_store = state_store
@@ -139,9 +147,15 @@ class HybridMasterManager:
         return self.config.system_mode != "boiler_only" and not self.config.circulation.trvs
 
     async def _async_call(self, service: str, data: dict[str, Any], errors: list[str]) -> None:
-        """Call a climate service; failures are logged and reported, never swallowed silently."""
+        """Call a climate service as RoomMind; failures are logged and reported, never swallowed.
+
+        The RoomMind context tells RoomMind's device setpoint tracker that the change is its own,
+        so a circulation TRV that is a room device never turns into a manual override.
+        """
         try:
-            await self.hass.services.async_call("climate", service, data, blocking=False)
+            await self.hass.services.async_call(
+                "climate", service, data, blocking=False, context=make_roommind_context()
+            )
         except Exception as err:  # noqa: BLE001 - reported in the decision and the log
             _LOGGER.error("Hybrid Master: climate.%s %s failed: %s", service, data.get("entity_id"), err)
             errors.append(f"{data.get('entity_id')}: {err}")
@@ -150,6 +164,10 @@ class HybridMasterManager:
         """Open or hand back circulation TRVs (dry-run: log only)."""
         prefix = "[dry-run] " if self.config.dry_run else ""
         for entity_id, setpoint, mode in action.releases:
+            if entity_id in self._room_trvs:
+                # RoomMind takes it back next cycle and writes the room's own setpoint.
+                _LOGGER.info("%scirculation: hand %s back to its RoomMind room (%s)", prefix, entity_id, action.reason)
+                continue
             _LOGGER.info(
                 "%scirculation: give %s back (setpoint %s, mode %s; %s)",
                 prefix,
@@ -185,11 +203,27 @@ class HybridMasterManager:
         if action is not None:
             await self._async_apply_circulation(action, errors)
 
-    async def _async_run_circulation(self, now: datetime, errors: list[str]) -> CirculationAction | None:
+    def held_valves(self) -> set[str]:
+        """Circulation TRVs held open live; the coordinator keeps RoomMind's room control off them.
+
+        Fork hook: added to the valve-protection exclusions in `coordinator._async_process_room`.
+        Empty in dry-run, where nothing is held for real.
+        """
+        if self.config.dry_run or not self.config.enabled:
+            return set()
+        return set(self.circulation.held)
+
+    async def _async_run_circulation(
+        self, now: datetime, errors: list[str], heat_source: HeatSourceReading | None = None
+    ) -> CirculationAction | None:
         if not self._circulation_wanted():
             await self._async_release_circulation(errors)
             return None
         cfg = self.config.circulation
+        self._flow_low = flow_too_low(heat_source, cfg.min_flow_lph)
+        if self._flow_low:
+            # Flow check: too little water flows while the heat pump runs, keep one more open.
+            cfg = replace(cfg, min_open=cfg.min_open + 1)
         candidates = [read_trv_flow(eid, self.hass.states.get(eid)) for eid in cfg.trvs]
         monitored_ids = {t for g in self.config.demand_groups for t in g.trvs} | set(self.config.master_zone_trvs)
         monitored = [read_trv_flow(eid, self.hass.states.get(eid)) for eid in sorted(monitored_ids - set(cfg.trvs))]
@@ -208,6 +242,8 @@ class HybridMasterManager:
             "circulation_min_open": self.config.circulation.min_open,
             "circulation_minutes_today": round(circ.open_seconds_today / 60, 1),
             "circulation_missing": self._circulation_missing(),
+            "circulation_flow_low": self._flow_low,
+            "circulation_room_devices": sorted(set(circ.held) & self._room_trvs),
         }
 
     def _track_heat_loss(self, now: datetime, reading: HeatSourceReading | None, outdoor: float | None = None) -> None:
@@ -218,7 +254,7 @@ class HybridMasterManager:
             outdoor = self._read_numeric_entity(self.config.outdoor_temp_sensor)
         if outdoor is None:
             outdoor = reading.outdoor_temp
-        update_heat_loss(self.heat_loss, now, reading.total_heat_power, self._read_master_measured_temp(), outdoor)
+        update_daily(self.heat_loss, now, reading, self._read_master_measured_temp(), outdoor)
 
     def _heat_source_metadata(self, reading: HeatSourceReading | None) -> dict[str, Any]:
         return {
@@ -226,7 +262,13 @@ class HybridMasterManager:
             "heat_loss_today": today_w_per_k(self.heat_loss),
             "heat_loss_yesterday": self.heat_loss.yesterday_w_per_k,
             "heat_delivered_yesterday_kwh": self.heat_loss.yesterday_heat_kwh,
+            "heat_day_yesterday": yesterday_record(self.heat_loss),
+            "heat_pump_starts_today": self.heat_loss.starts if reading is not None else None,
         }
+
+    def heat_history(self) -> list[dict[str, Any]]:
+        """Finished days (heat_source.py), oldest first, for the Analytics trend."""
+        return list(self.heat_loss.history)
 
     def update_config(self, config: HybridMasterConfig) -> None:
         """Hot-reload configuration from RoomMind settings without losing state."""
@@ -291,9 +333,18 @@ class HybridMasterManager:
         fallback_outdoor_temp: float | None = None,
         price_signal: Any | None = None,
         climate_control_active: bool = True,
+        rooms: dict[str, dict[str, Any]] | None = None,
+        room_states: dict[str, dict[str, Any]] | None = None,
     ) -> HybridMasterDecision:
-        """Evaluate secondary demand, compute escalation/boost, and sync actuators."""
+        """Evaluate secondary demand, compute escalation/boost, and sync actuators.
+
+        ``rooms`` and ``room_states`` are RoomMind's room config and this cycle's room states:
+        rooms RoomMind heats count as demand (room_demand.py), and their TRVs may serve as
+        circulation TRVs.
+        """
         await self._async_restore_state()
+        if rooms is not None:
+            self._room_trvs = {eid for room in rooms.values() for eid in get_trv_eids(room.get("devices") or [])}
         # Dry-run writes nothing, so it also runs while RoomMind's climate control is off
         # (evaluation mode): that is exactly when you want to compare it with your setup.
         skip_reason = None
@@ -327,16 +378,24 @@ class HybridMasterManager:
         eval_now = now or datetime.now(UTC)
 
         circulation_errors: list[str] = []
-        circulation_action = await self._async_run_circulation(eval_now, circulation_errors)
-        held = set(self.circulation.held)
         heat_source = self.read_heat_source()
+        circulation_action = await self._async_run_circulation(eval_now, circulation_errors, heat_source)
+        held = set(self.circulation.held)
 
+        room_demand: RoomDemandResult = evaluate_room_demand(
+            rooms,
+            room_states,
+            self.config.room_demand,
+            climate_control_active=climate_control_active,
+            exclude_trvs=held,
+        )
         demand: DemandEvaluationResult = evaluate_trv_demand_groups(
             self.hass,
             self.config.demand_groups,
             max_room_target=self.config.escalation.max_room_target,
-            exclude=held,
+            exclude=held | room_demand.covered_trvs,
         )
+        demand = _merge_room_demand(demand, room_demand)
 
         outdoor_temp = self._read_numeric_entity(self.config.outdoor_temp_sensor)
         if outdoor_temp is None and heat_source is not None:
@@ -416,6 +475,8 @@ class HybridMasterManager:
                 "heat_pump_capacity_kw": self.config.heat_pump_capacity_kw,
                 "heat_source_driver": self.config.heat_source_driver,
                 "active_groups": demand.active_group_names,
+                "demanding_rooms": room_demand.demanding_rooms,
+                "room_power": room_demand.room_power,
                 "ignored_entities": demand.ignored_entities,
                 "measured_temp": ctx.measured_temp,
                 "target_mode": self.config.escalation.target_mode,
@@ -430,3 +491,16 @@ class HybridMasterManager:
         self.last_decision = decision
         self._save_state()
         return decision
+
+
+def _merge_room_demand(demand: DemandEvaluationResult, rooms: RoomDemandResult) -> DemandEvaluationResult:
+    """Demand groups (threshold rule) plus the rooms RoomMind heats."""
+    if rooms.any_demand:
+        demand.any_demand = True
+        demand.active_group_names.append("roommind_rooms")
+    for eid in rooms.demanding_entities:
+        if eid not in demand.demanding_entities:
+            demand.demanding_entities.append(eid)
+    targets = [t for t in (demand.highest_secondary_target, rooms.highest_target) if t is not None]
+    demand.highest_secondary_target = max(targets) if targets else None
+    return demand

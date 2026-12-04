@@ -75,11 +75,19 @@ describe("one controller per device", () => {
 });
 
 describe("circulation", () => {
-  it("keeps circulation TRVs and counts them as written", () => {
+  it("keeps circulation TRVs; they may stay room devices", () => {
     const raw = { enabled: true, circulation: { trvs: ["climate.hall", ""] } };
     expect(withHybridDefaults(raw).circulation.open_delay_minutes).toBe(5);
     expect(withHybridDefaults(raw).circulation.min_open).toBe(2);
     expect(hybridForSave(withHybridDefaults(raw)).circulation.trvs).toEqual(["climate.hall"]);
-    expect(hybridWrittenFrom(raw).has("climate.hall")).toBe(true);
+    expect(hybridWrittenFrom(raw).has("climate.hall")).toBe(false);
+  });
+});
+
+describe("room demand", () => {
+  it("is on by default with a minimum heating power", () => {
+    const cfg = withHybridDefaults({ enabled: true, room_demand: { exclude_rooms: ["living"] } });
+    expect(cfg.room_demand).toEqual({ enabled: true, min_power: 10, exclude_rooms: ["living"] });
+    expect(withHybridDefaults({}).circulation.min_flow_lph).toBe(0);
   });
 });

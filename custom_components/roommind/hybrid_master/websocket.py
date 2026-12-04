@@ -33,6 +33,7 @@ def build_status(manager: HybridMasterManager | None) -> dict[str, Any]:
         "heat_source": {
             "entities": manager.quatt_entities(),
             "reading": reading.as_dict() if reading else None,
+            "history": manager.heat_history(),
         },
         "decision": asdict(manager.last_decision),
         "state": {

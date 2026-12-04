@@ -10,12 +10,19 @@ import pytest
 
 from custom_components.roommind.hybrid_master import HybridMasterConfig, HybridMasterManager
 from custom_components.roommind.hybrid_master.heat_source import (
+    HISTORY_DAYS,
     HeatLossState,
+    HeatSourceReading,
     discover_quatt_entities,
+    flow_too_low,
+    health_notes,
     read_heat_source,
     today_w_per_k,
+    update_daily,
     update_heat_loss,
+    yesterday_record,
 )
+from custom_components.roommind.hybrid_master.persistence import heat_loss_from_dict, heat_loss_to_dict
 
 T0 = datetime(2026, 12, 4, 0, 0)
 HUB = "abc123"
@@ -112,3 +119,93 @@ async def test_manager_uses_quatt_for_outdoor_and_economic_values():
 
     manager.update_config(HybridMasterConfig.from_dict({"enabled": True, "heat_source_driver": "generic"}))
     assert manager.quatt_entities() == {}
+
+
+# --- flow check, daily figures, health ------------------------------------------------------
+
+
+def test_flow_too_low_only_while_the_heat_pump_runs():
+    running = HeatSourceReading(mode=2, flow_rate=350.0)
+    assert flow_too_low(running, 500)
+    assert not flow_too_low(running, 0)  # off
+    assert not flow_too_low(HeatSourceReading(mode=4, flow_rate=350.0), 500)  # boiler only
+    assert not flow_too_low(HeatSourceReading(mode=2, flow_rate=None), 500)
+    assert flow_too_low(HeatSourceReading(heat_power=3000.0, flow_rate=350.0), 500)  # no mode sensor
+    assert not flow_too_low(None, 500)
+
+
+def _day(state: HeatLossState, start: datetime, pattern) -> None:
+    """One day in 10-minute steps; pattern(i) -> reading."""
+    now = start
+    for i in range(24 * 6):
+        update_daily(state, now, pattern(i), 20.0, 0.0)
+        now += timedelta(minutes=10)
+
+
+def test_daily_figures_energy_split_starts_and_history():
+    state = HeatLossState()
+
+    def pattern(i: int) -> HeatSourceReading:
+        # Heat pump runs 50 of every 60 minutes (24 starts), the boiler adds 1000 W all day.
+        on = i % 6 != 5
+        return HeatSourceReading(
+            mode=3 if on else 1,
+            heat_power=3000.0 if on else 0.0,
+            boiler_heat_power=1000.0,
+            electric_power=1000.0 if on else 0.0,
+            supply_temp=40.0,
+        )
+
+    _day(state, T0, pattern)
+    assert state.starts == 24
+    update_daily(state, T0 + timedelta(days=1), pattern(0), 20.0, 0.0)  # starts again at midnight
+    assert state.starts == 1 and state.running
+    rec = yesterday_record(state)
+    assert rec is not None and rec["date"] == "2026-12-04"
+    assert rec["starts"] == 24 and rec["avg_run_min"] == pytest.approx(50.0, abs=1)
+    assert rec["cop"] == pytest.approx(3.0, abs=0.05)
+    assert rec["boiler_share"] == pytest.approx(29, abs=1)  # 24 kWh boiler of ~84 kWh
+    assert rec["avg_outdoor"] == 0.0 and rec["avg_supply"] == pytest.approx(40.0)
+    assert rec["health"] == []  # 40 °C at 0 °C outdoor is below the curve (35 + 15 = 50 °C)
+    assert state.yesterday_w_per_k == rec["w_per_k"]
+
+    restored = heat_loss_from_dict(heat_loss_to_dict(state))
+    assert restored.history == state.history and restored.running and restored.starts == 1
+
+
+def test_history_is_capped():
+    state = HeatLossState()
+    for day in range(HISTORY_DAYS + 5):
+        update_daily(state, T0 + timedelta(days=day), HeatSourceReading(heat_power=1000.0), 20.0, 0.0)
+    assert len(state.history) == HISTORY_DAYS
+    assert heat_loss_from_dict({"history": [{}] * (HISTORY_DAYS + 3), "starts": True}).starts == 0
+
+
+def test_health_notes():
+    assert health_notes({"starts": 20, "avg_run_min": 8.0}) == ["short_cycling"]
+    assert health_notes({"starts": 3, "avg_run_min": 8.0}) == []
+    assert health_notes({"avg_supply": 45.0, "avg_outdoor": 5.0}) == []  # curve 45, margin 5
+    assert health_notes({"avg_supply": 56.0, "avg_outdoor": 5.0}) == ["supply_high"]
+
+
+@pytest.mark.asyncio
+async def test_low_flow_keeps_one_more_radiator_open():
+    master, hall, bath = "climate.master_thermostat", "climate.hall_trv", "climate.bath_trv"
+    objs = {eid: _get(eid) for eid in STATES}
+    objs["sensor.flow"] = SimpleNamespace(state="300", attributes={})
+    objs["sensor.cic_mode"] = SimpleNamespace(state="2", attributes={})
+    objs[master] = SimpleNamespace(state="heat", attributes={"temperature": 19.0, "current_temperature": 19.2})
+    for eid in (hall, bath):
+        objs[eid] = SimpleNamespace(
+            state="heat", attributes={"temperature": 17.0, "current_temperature": 18.0, "hvac_action": "idle"}
+        )
+    hass = SimpleNamespace(states=SimpleNamespace(get=objs.get), services=SimpleNamespace(async_call=AsyncMock()))
+    circulation = {"trvs": [hall, bath], "open_delay_minutes": 0, "min_open": 1, "min_flow_lph": 500}
+    cfg = HybridMasterConfig.from_dict(
+        {"enabled": True, "master_thermostat": master, "heat_source_driver": "quatt_cic", "circulation": circulation}
+    )
+    manager = HybridMasterManager(hass, cfg)
+    manager._quatt_entities = {**discover_quatt_entities(ENTRIES), "flow_rate": "sensor.flow"}
+    decision = await manager.async_evaluate_and_apply(now=T0)
+    assert decision.metadata["circulation_flow_low"] is True
+    assert decision.metadata["circulation_entities"] == [hall, bath]

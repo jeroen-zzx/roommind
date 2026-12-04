@@ -95,3 +95,29 @@ export function buildHybridLines(history: HistoryResponse, ids: HybridChartIds):
   }
   return lines.filter((line) => line.points.some(([, v]) => v !== null));
 }
+
+/** One finished day as kept by the backend (heat_source.py); only the fields the chart needs. */
+export interface HeatDayLike {
+  date: string;
+  w_per_k: number | null;
+  hp_kwh: number;
+  boiler_kwh: number;
+}
+
+export interface DayColumns {
+  dates: string[];
+  hp: number[];
+  boiler: number[];
+  wPerK: (number | null)[];
+}
+
+/** Columns for the per-day chart: the last `days` days, oldest first. */
+export function dayColumns(history: HeatDayLike[], days = 30): DayColumns {
+  const recent = history.filter((d) => d.date).slice(-days);
+  return {
+    dates: recent.map((d) => d.date),
+    hp: recent.map((d) => d.hp_kwh),
+    boiler: recent.map((d) => d.boiler_kwh),
+    wPerK: recent.map((d) => d.w_per_k),
+  };
+}

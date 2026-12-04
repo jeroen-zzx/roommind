@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { buildHybridLines, hybridHistoryIds, hybridSensorIds } from "./hybrid-analytics";
+import {
+  buildHybridLines,
+  dayColumns,
+  hybridHistoryIds,
+  hybridSensorIds,
+} from "./hybrid-analytics";
 
 describe("buildHybridLines", () => {
   const ids = {
@@ -62,5 +67,22 @@ describe("Quatt lines", () => {
       ["supply", 0],
       ["heat_power", 1],
     ]);
+  });
+});
+
+describe("dayColumns", () => {
+  it("keeps the last days, oldest first, with gaps for unknown heat loss", () => {
+    const history = [1, 2, 3].map((n) => ({
+      date: `2026-12-0${n}`,
+      w_per_k: n === 2 ? null : 150 + n,
+      hp_kwh: 20 + n,
+      boiler_kwh: n,
+    }));
+    expect(dayColumns(history, 2)).toEqual({
+      dates: ["2026-12-02", "2026-12-03"],
+      hp: [22, 23],
+      boiler: [2, 3],
+      wPerK: [null, 153],
+    });
   });
 });

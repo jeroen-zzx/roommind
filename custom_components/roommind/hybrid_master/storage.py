@@ -72,6 +72,12 @@ def serialize_hybrid_master_config(config: HybridMasterConfig) -> dict[str, Any]
             "open_delay_minutes": int(config.circulation.open_delay_minutes),
             "close_delay_minutes": int(config.circulation.close_delay_minutes),
             "min_open": int(config.circulation.min_open),
+            "min_flow_lph": int(config.circulation.min_flow_lph),
+        },
+        "room_demand": {
+            "enabled": bool(config.room_demand.enabled),
+            "min_power": int(config.room_demand.min_power),
+            "exclude_rooms": list(config.room_demand.exclude_rooms),
         },
     }
 

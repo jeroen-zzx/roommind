@@ -13,7 +13,7 @@ from typing import Any
 
 from .circulation import CirculationState, HeldTrv
 from .escalation import EscalationState
-from .heat_source import HeatLossState
+from .heat_source import HISTORY_DAYS, HeatLossState
 
 STATE_VERSION = 1
 SAVE_DELAY_SECONDS = 10
@@ -136,6 +136,16 @@ def heat_loss_to_dict(state: HeatLossState) -> dict[str, Any]:
         "last_tick": _iso(state.last_tick),
         "yesterday_w_per_k": state.yesterday_w_per_k,
         "yesterday_heat_kwh": state.yesterday_heat_kwh,
+        "hp_wh": state.hp_wh,
+        "boiler_wh": state.boiler_wh,
+        "elec_wh": state.elec_wh,
+        "starts": state.starts,
+        "run_seconds": state.run_seconds,
+        "running": state.running,
+        "supply_kh": state.supply_kh,
+        "outdoor_kh": state.outdoor_kh,
+        "hours": state.hours,
+        "history": list(state.history),
     }
 
 
@@ -154,6 +164,13 @@ def heat_loss_from_dict(raw: Any) -> HeatLossState:
     state.last_tick = _parse_dt(raw.get("last_tick"))
     state.yesterday_w_per_k = _parse_float(raw.get("yesterday_w_per_k"))
     state.yesterday_heat_kwh = _parse_float(raw.get("yesterday_heat_kwh"))
+    for name in ("hp_wh", "boiler_wh", "elec_wh", "run_seconds", "supply_kh", "outdoor_kh", "hours"):
+        setattr(state, name, _parse_float(raw.get(name)) or 0.0)
+    starts = raw.get("starts")
+    state.starts = starts if isinstance(starts, int) and not isinstance(starts, bool) and starts >= 0 else 0
+    state.running = raw.get("running") is True
+    history = raw.get("history")
+    state.history = [d for d in history if isinstance(d, dict)][-HISTORY_DAYS:] if isinstance(history, list) else []
     return state
 
 

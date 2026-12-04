@@ -98,6 +98,15 @@ _CIRCULATION = vol.Schema(
         vol.Optional("open_delay_minutes"): _range(int, 0, 60),
         vol.Optional("close_delay_minutes"): _range(int, 0, 60),
         vol.Optional("min_open"): _range(int, 1, 5),
+        vol.Optional("min_flow_lph"): _range(int, 0, 3000),
+    }
+)
+
+_ROOM_DEMAND = vol.Schema(
+    {
+        vol.Optional("enabled"): bool,
+        vol.Optional("min_power"): _range(int, 0, 100),
+        vol.Optional("exclude_rooms"): vol.All([str], vol.Length(max=50)),
     }
 )
 
@@ -118,6 +127,7 @@ HYBRID_MASTER_SCHEMA = vol.Schema(
         vol.Optional("escalation"): _ESCALATION,
         vol.Optional("economic_boost"): _ECONOMIC,
         vol.Optional("circulation"): _CIRCULATION,
+        vol.Optional("room_demand"): _ROOM_DEMAND,
     }
 )
 

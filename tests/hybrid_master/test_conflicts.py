@@ -57,6 +57,8 @@ def test_disabled_hybrid_does_not_block_rooms():
     assert normalize_hybrid_master_settings({**HYBRID, "enabled": False}, rooms=rooms)["enabled"] is False
 
 
-def test_circulation_trvs_are_written_entities():
+def test_circulation_trvs_may_be_room_devices():
+    """RoomMind leaves a held circulation TRV alone, so it may stay a device of its room."""
     raw = {**HYBRID, "circulation": {"trvs": ["climate.hall_trv"]}}
-    assert "climate.hall_trv" in hybrid_written_entities(raw)
+    assert "climate.hall_trv" not in hybrid_written_entities(raw)
+    assert room_conflict_message({"devices": [{"entity_id": "climate.hall_trv", "type": "trv"}]}, raw) is None

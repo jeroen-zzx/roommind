@@ -577,6 +577,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             fallback_outdoor_temp=self.outdoor_temp_effective,
             price_signal=self._price_manager.signal,
             climate_control_active=bool(settings.get("climate_control_active", True)),
+            rooms=rooms,  # fork extension: demand from RoomMind rooms, circulation TRVs in rooms
+            room_states=room_states,
         )
         ensure_hybrid_master_sensors(self)  # fork extension: status sensors, added once
         # Against the live config, not this cycle's snapshot: a save during the cycle released
@@ -1456,6 +1458,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         cycling_eids = {
             eid for eid in get_trv_eids(room.get("devices", [])) if self._valve_manager.is_entity_cycling(eid)
         }
+        cycling_eids |= self._hybrid_master.held_valves() & set(get_trv_eids(room.get("devices", [])))  # fork extension
 
         # Heat source orchestration: smart routing for rooms with both TRVs and ACs
         heat_source_plan = None
