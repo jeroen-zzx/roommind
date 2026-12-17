@@ -97,7 +97,10 @@ def _num(value: Any) -> float | None:
 def room_stats(rows: list[dict[str, Any]], tz: tzinfo | None = None) -> RoomStats:
     """Hours of heating, of a fully open valve below target, of a window open while heating."""
     stats = RoomStats()
-    timed = sorted((ts, row) for row in rows if (ts := _num(row.get("timestamp"))) is not None)
+    # Sort on the time only: rows can share a timestamp (history and detail overlap).
+    timed = sorted(
+        ((ts, row) for row in rows if (ts := _num(row.get("timestamp"))) is not None), key=lambda pair: pair[0]
+    )
     targets: list[float] = []
     for i, (ts, row) in enumerate(timed):
         following = timed[i + 1][0] if i + 1 < len(timed) else ts + 300
