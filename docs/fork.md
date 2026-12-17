@@ -392,6 +392,11 @@ features in bold.
 
 ## 10. Changelog (fork)
 
+### 2026-12-17 – Insights fix (hybrid.4)
+- Fixed (found live right after installing hybrid.3): the energy-saving insights failed when
+  two history rows of a room share a timestamp (history and detail overlap); rows are now
+  sorted on their time only. The rest of hybrid.3 was not affected.
+
 ### 2026-12-17 – Security review, fixes, energy-saving insights, radiators (hybrid.3)
 - Upstream efbc3838 merged (Netatmo heat mode; no effect on this setup).
 - Fixed, from a full review: the write guard overflowed after about 40 resends and stopped the

@@ -46,6 +46,12 @@ def test_room_stats_count_hours_per_situation():
     assert room_stats([{"timestamp": "x"}, {"timestamp": float("nan")}]).heating_hours == 0
 
 
+def test_rows_with_the_same_timestamp_do_not_break_sorting():
+    """Found live: history and detail rows can share a timestamp (dicts are not orderable)."""
+    same = [{**rows(1)[0], "heating_power": p} for p in (10, 20, 30)] + rows(13)
+    assert room_stats(same).heating_hours == pytest.approx(13, abs=0.1)
+
+
 def test_bottleneck_room_with_radiator_upgrade():
     rooms = {"bedroom": rows(20, room_temp=18.5, target_temp=19.0, heating_power=100), "living": rows(20)}
     rad = RadiatorConfig("climate.trv", "11", length_cm=100, height_mm=600)
