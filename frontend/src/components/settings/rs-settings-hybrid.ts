@@ -46,6 +46,9 @@ type EntityKey =
 type EcoEntityKey = "cop_sensor" | "electricity_price_sensor" | "gas_price_sensor";
 type NumericEscalationKey = Exclude<keyof HybridEscalation, "target_mode" | "return_to_basis">;
 
+/** "Unknown / not entered" in the radiator type list; never stored. */
+const UNKNOWN_TYPE = "unknown";
+
 @customElement("rs-settings-hybrid")
 export class RsSettingsHybrid extends RsSettingsBase {
   @property({ attribute: false }) public hass!: HomeAssistant;
@@ -749,7 +752,7 @@ export class RsSettingsHybrid extends RsSettingsBase {
     const rad = this._radiator(entityId);
     const panel = rad && ["11", "21", "22", "33"].includes(rad.type);
     const types: [string, TranslationKey][] = [
-      ["", "hybrid.radiators.type_unknown"],
+      [UNKNOWN_TYPE, "hybrid.radiators.type_unknown"],
       ["11", "hybrid.radiators.type_11"],
       ["21", "hybrid.radiators.type_21"],
       ["22", "hybrid.radiators.type_22"],
@@ -761,11 +764,15 @@ export class RsSettingsHybrid extends RsSettingsBase {
       <rs-field .label=${`${roomName} · ${this._name(entityId)}`}>
         <ha-select
           .label=${localize("hybrid.radiators.type", l)}
-          .value=${rad?.type ?? ""}
+          .value=${rad?.type ?? UNKNOWN_TYPE}
+          .options=${types.map(([value, key]) => ({ value, label: localize(key, l) }))}
           @selected=${(e: Event) => {
-            const v = getSelectValue(e) ?? "";
-            if (v === (rad?.type ?? "")) return;
-            this._setRadiator(entityId, v ? { type: v as HybridRadiatorType } : null);
+            const v = getSelectValue(e) || UNKNOWN_TYPE;
+            if (v === (rad?.type ?? UNKNOWN_TYPE)) return;
+            this._setRadiator(
+              entityId,
+              v === UNKNOWN_TYPE ? null : { type: v as HybridRadiatorType },
+            );
           }}
           @closed=${(e: Event) => e.stopPropagation()}
           fixedMenuPosition
