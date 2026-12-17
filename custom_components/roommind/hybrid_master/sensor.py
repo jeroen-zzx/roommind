@@ -16,6 +16,7 @@ Hybrid Master is off.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
@@ -23,6 +24,8 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ..const import DOMAIN
 from .models import HybridMasterDecision
+
+_LOGGER = logging.getLogger(__name__)
 
 SENSOR_KEYS = ("target", "basis", "status", "demand", "circulation", "heat_loss")
 
@@ -74,6 +77,19 @@ class HybridMasterSensor(CoordinatorEntity, SensorEntity):
     """One value of the last Hybrid Master decision."""
 
     _attr_has_entity_name = True
+    # Live readings that change every cycle: in the state for the settings page, not in the
+    # recorder, where they wrote a new attributes row every 30 s for each sensor.
+    _unrecorded_attributes = frozenset(
+        {
+            "heat_source",
+            "heat_day_yesterday",
+            "measured_temp",
+            "heat_loss_today",
+            "circulation_minutes_today",
+            "demanding_entities",
+            "ignored_entities",
+        }
+    )
 
     def __init__(self, coordinator: Any, key: str) -> None:
         super().__init__(coordinator)
@@ -140,6 +156,10 @@ def ensure_hybrid_master_sensors(coordinator: Any) -> bool:
     add_entities = getattr(coordinator, "async_add_entities", None)
     if add_entities is None:
         return False
-    add_entities(hybrid_master_sensors(coordinator))
+    try:
+        add_entities(hybrid_master_sensors(coordinator))
+    except Exception:  # noqa: BLE001 - a sensor fault must not stop RoomMind's cycle
+        _LOGGER.exception("Hybrid Master: adding the status sensors failed")
+        return False
     coordinator._hybrid_master_sensors_added = True
     return True
