@@ -392,6 +392,11 @@ features in bold.
 
 ## 10. Changelog (fork)
 
+### 2026-12-17 – Radiator type list fix (hybrid.5)
+- Fixed (found live): the radiator type list showed all choices as one block of text with
+  nothing to pick. Since HA 2026.x `ha-select` renders from `.options`; the list now passes
+  them like every other select. A frontend test checks that every `<ha-select>` does.
+
 ### 2026-12-17 – Insights fix (hybrid.4)
 - Fixed (found live right after installing hybrid.3): the energy-saving insights failed when
   two history rows of a room share a timestamp (history and detail overlap); rows are now
