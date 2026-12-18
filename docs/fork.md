@@ -267,6 +267,11 @@ in the changelog below.
   (default on): circulation TRVs of RoomMind rooms are ordered by target minus room
   temperature; a held one whose room is 1 K above target is swapped for one at least 0.5 K
   colder, at most every 30 min. **Open to** (default: the TRV's maximum) sets the open setpoint.
+  **Never into an open window:** a circulation TRV whose RoomMind room has a window or door open
+  (after the room's own open delay) is not opened, and a held one is handed back at once (log
+  reason `window_open`); a replacement opens without the open delay. A radiator there that is
+  still open counts as flow until RoomMind has closed it. Attribute `circulation_airing` lists
+  the circulation TRVs skipped for this.
   **Required** with a heat pump: without circulation TRVs Hybrid Master does not steer live
   (reason `circulation_required`; dry-run still evaluates).
 - **Circulation TRV in a RoomMind room:** while held open the coordinator adds it to the room's
@@ -391,6 +396,12 @@ separate targets) and keep the phone question as a small automation; then the tw
 features in bold.
 
 ## 10. Changelog (fork)
+
+### 2026-12-18 – Circulation skips open windows (hybrid.6)
+- Fixed: circulation opened the coldest room first, which with a window open was the room
+  being aired, so the heat pump heated into the open window. TRVs of rooms with a window or
+  door open are no longer opened, a held one is handed back at once and replaced without the
+  open delay. New attribute `circulation_airing` on the status sensor.
 
 ### 2026-12-17 – Radiator type list fix (hybrid.5)
 - Fixed (found live): the radiator type list showed all choices as one block of text with

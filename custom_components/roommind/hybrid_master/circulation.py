@@ -18,6 +18,11 @@ Coldest rooms first (`prefer_cold_rooms`, default on): with each TRV's room defi
 minus room temperature, from RoomMind) the TRVs of the coldest rooms open first, and a held TRV
 whose room is ``SWAP_OVERHEAT`` above its target is swapped for a clearly colder one, at most
 once per ``SWAP_INTERVAL``.
+
+Never into an open window (`airing`): a TRV whose RoomMind room has a window or door open is not
+opened, and a held one is handed back at once (the room's own window setback takes over). Such a
+room cools fast and would otherwise be the first one "coldest first" picks. A radiator there that
+is still open keeps counting as flow until it closes, so the heat pump is never left short.
 """
 
 from __future__ import annotations
@@ -90,6 +95,8 @@ class CirculationAction:
     releases: list[tuple[str, float | None, str | None]] = field(default_factory=list)
     reason: str = "idle"
     others_open: list[str] = field(default_factory=list)
+    # Held TRVs handed back this cycle because a window or door in their room is open.
+    airing_released: list[str] = field(default_factory=list)
 
 
 def _float(value: Any) -> float | None:
@@ -183,6 +190,7 @@ def evaluate_circulation(
     check_takeover: bool = True,
     heating: bool | None = None,
     deficits: dict[str, float] | None = None,
+    airing: Iterable[str] | None = None,
 ) -> CirculationAction:
     """Open or release circulation TRVs so that at least `cfg.min_open` radiators are open.
 
@@ -191,15 +199,24 @@ def evaluate_circulation(
     `check_takeover`: off in dry-run, where held TRVs were never really set.
     `heating`: the heat source heats or is about to; None = unknown (always keep flow).
     `deficits`: per TRV, its room's target minus its temperature (K); larger = colder room.
+    `airing`: TRVs whose room has a window or door open; never opened, handed back when held.
     """
     _account_open_time(state, now)
-    candidate_list = list(candidates)
+    aired = set(airing or ())
+    all_candidates = list(candidates)
+    candidate_list = [c for c in all_candidates if c.entity_id not in aired]
     if cfg.prefer_cold_rooms and deficits:
         # Stable: TRVs without a room (0) and ties keep the configured order.
         candidate_list.sort(key=lambda f: -deficits.get(f.entity_id, 0.0))
-    by_id = {c.entity_id: c for c in candidate_list}
+    by_id = {c.entity_id: c for c in all_candidates}
     action = CirculationAction()
     replaced = False
+
+    # A window or door opened in a held TRV's room: hand it back now, a replacement opens at once.
+    for entity_id in [eid for eid in state.held if eid in aired]:
+        action.releases.append(_release(state, entity_id))
+        action.airing_released.append(entity_id)
+        replaced = True
 
     # Held TRVs that are gone, unavailable or set to something else by someone else.
     for entity_id, held in list(state.held.items()):
@@ -220,7 +237,7 @@ def evaluate_circulation(
 
     seen: set[str] = set()
     others: list[str] = []
-    for flow in [*monitored, *candidate_list]:
+    for flow in [*monitored, *all_candidates]:
         if flow.entity_id in seen or flow.entity_id in state.held:
             continue
         seen.add(flow.entity_id)
