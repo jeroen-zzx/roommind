@@ -13,8 +13,8 @@ from custom_components.roommind.const import DOMAIN, VERSION
 pytestmark = pytest.mark.asyncio
 
 
-async def test_the_panel_is_for_admins_only(hass):
-    """The panel edits the whole setup; non-admins keep the dashboard card and the room entities."""
+async def test_the_panel_is_for_every_user(hass):
+    """Fork: non-admins open the panel too; the WebSocket API limits what they can change."""
     hass.data[DOMAIN] = {}
     hass.http.async_register_static_paths = AsyncMock()
     with (
@@ -24,7 +24,7 @@ async def test_the_panel_is_for_admins_only(hass):
         await _async_register_panel(hass)
 
     register.assert_called_once()
-    assert register.call_args.kwargs["require_admin"] is True
+    assert register.call_args.kwargs["require_admin"] is False
     assert register.call_args.kwargs["frontend_url_path"] == "roommind"
 
 

@@ -255,7 +255,8 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
             sidebar_title="RoomMind" if DOMAIN == "roommind" else "RoomMind Hybrid",
             sidebar_icon="mdi:home-thermometer",
             frontend_url_path=DOMAIN,
-            require_admin=True,
+            # Fork: every user opens the panel; the WebSocket API keeps changes to admins
+            require_admin=False,
             config={
                 "_panel_custom": {
                     "name": "roommind-panel",

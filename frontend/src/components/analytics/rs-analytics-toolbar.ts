@@ -27,6 +27,7 @@ import type { RsMenuItem } from "../shared/rs-menu";
 import "../shared/rs-chip-group";
 import "../shared/rs-segmented";
 import "../shared/rs-menu";
+import { canManage } from "../../utils/family";
 
 const QUICK_RANGES = [
   { key: "24h", labelKey: "analytics.range_1d" },
@@ -140,14 +141,19 @@ export class RsAnalyticsToolbar extends LitElement {
             .disabled=${!hasData}
             @menu-select=${this._onMenu}
           ></rs-menu>
-          <rs-menu
-            .icon=${this._diagLoading ? "mdi:loading" : "mdi:stethoscope"}
-            .text=${localize("analytics.copy_diagnostics", l)}
-            .label=${localize("analytics.copy_diagnostics", l)}
-            .items=${actions("diag")}
-            .disabled=${this._diagLoading}
-            @menu-select=${this._onMenu}
-          ></rs-menu>
+          ${
+            // Fork (panel for every user): diagnostics are for administrators
+            canManage(this.hass)
+              ? html`<rs-menu
+                  .icon=${this._diagLoading ? "mdi:loading" : "mdi:stethoscope"}
+                  .text=${localize("analytics.copy_diagnostics", l)}
+                  .label=${localize("analytics.copy_diagnostics", l)}
+                  .items=${actions("diag")}
+                  .disabled=${this._diagLoading}
+                  @menu-select=${this._onMenu}
+                ></rs-menu>`
+              : nothing
+          }
         </div>
       </div>
     `;

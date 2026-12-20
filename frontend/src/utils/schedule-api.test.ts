@@ -1,6 +1,11 @@
 import { describe, expect, test, vi } from "vitest";
 import type { HomeAssistant } from "../types";
-import { itemFromChanges, subscribeScheduleItem, type ScheduleChange } from "./schedule-api";
+import {
+  itemFromChanges,
+  loadSchedule,
+  subscribeScheduleItem,
+  type ScheduleChange,
+} from "./schedule-api";
 
 const item = (id: string, name = "n") => ({ id, name });
 
@@ -47,5 +52,23 @@ describe("subscribeScheduleItem", () => {
     expect(onItem).toHaveBeenCalledTimes(1);
     stop();
     expect(unsub).toHaveBeenCalled();
+  });
+});
+
+describe("loadSchedule", () => {
+  test("a non-admin reads a storage schedule without the admin-only schedule/list", async () => {
+    const callWS = vi.fn(async (msg: { type: string }) => {
+      if (msg.type === "schedule/list") throw new Error("unauthorized");
+      return { response: { "schedule.week": { monday: [{ from: "07:00:00", to: "09:00:00" }] } } };
+    });
+    const hass = {
+      user: { is_admin: false },
+      states: { "schedule.week": { attributes: { editable: true, friendly_name: "Week" } } },
+      callWS,
+    } as unknown as HomeAssistant;
+    const loaded = await loadSchedule(hass, "schedule.week");
+    expect(loaded.itemId).toBeNull();
+    expect(loaded.name).toBe("Week");
+    expect(callWS.mock.calls.map(([m]) => m.type)).toEqual(["call_service"]);
   });
 });

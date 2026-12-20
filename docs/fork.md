@@ -70,6 +70,7 @@ Upstream files the fork changes. `scripts/check_fork_hooks.py` checks each of th
 | `frontend/src/types/index.ts` | `HybridMaster*` types, `GlobalSettings.hybrid_master` | Types |
 | `frontend/src/utils/localize.ts` | `nl` import and registration | Dutch texts |
 | `frontend/src/locales/en.json` | Added `hybrid.*` keys | English texts |
+| `__init__.py`, `roommind-panel.ts`, `rs-room-detail.ts`, `room-detail/rs-room-hero.ts`, `rs-schedule-settings.ts`, `schedule/rs-schedule-editor.ts`, `dashboard/rs-room-card.ts`, `analytics/rs-analytics-toolbar.ts`, `utils/schedule-api.ts`, `card/roommind-room-card.ts`, `tests/test_panel_registration.py` | Panel `require_admin=False`; family view through `utils/family.ts` (section 6b) | Household members without admin rights use the panel; upstream made it admin-only on 2026-11-16 |
 | `tests/conftest.py` | `from . import _fork_domain` as first import | Upstream tests run as `roommind` (section 3) |
 | `tests/test_websocket_api.py` | Registered command count 13 → 15 (Hybrid Master status and insights); two `hybrid_master` save tests | Tests |
 
@@ -325,6 +326,24 @@ in the changelog below.
   convector, floor heating) and size, or the datasheet output at 75/65/20 °C
   (`radiators.py`, EN 442 with exponent 1.3/1.4/1.1). Used only by the insights.
 
+## 6b. Panel for every user (family view)
+
+Upstream made the panel admin-only (2026-11-16): it edits the whole setup, so other users
+only had the dashboard card. The fork opens it to every user (`require_admin=False`) and
+keeps the setup with administrators. Nothing changes in the WebSocket API: it already
+refuses non-admins everything except a room's comfort and eco targets, its climate mode and
+control switch (`_USER_ROOM_FIELDS`), and overrides. The frontend asks `utils/family.ts`
+what to offer, so a non-admin never gets a control the backend refuses:
+
+- **Offered:** overview with quick overrides, room pages (override, control switch, climate
+  mode, comfort and eco targets), schedules and analytics to look at, Hybrid Master card.
+- **Admin only:** the Settings tab (and its links), room order and hiding, setting a room up,
+  renaming, outdoor flag, removing a room, devices, sensors, presence, covers, heat source,
+  schedule assignment, price shift, manual-override duration, the pre-heat and follow-device
+  switches, away targets, diagnostics. Clicking one of those parts shows "Only administrators
+  can change this".
+- Schedules are read through `schedule.get_schedule`; `schedule/list` is admin only.
+
 ## 7. CI on the fork
 
 - **CI** (`ci.yml`, upstream): full test suite with 95 % coverage, ruff, mypy, frontend type
@@ -396,6 +415,14 @@ separate targets) and keep the phone question as a small automation; then the tw
 features in bold.
 
 ## 10. Changelog (fork)
+
+### 2026-12-20 – Panel for every user (hybrid.7)
+- The RoomMind Hybrid panel is in every user's sidebar. Non-admins get a family view: they
+  change targets, mode, the control switch and overrides, and see the rest read-only. The
+  setup stays with administrators (section 6b). The backend permissions did not change.
+- Fixed on the way: a non-admin opening a schedule made in the UI failed on the admin-only
+  `schedule/list`; such a schedule is now read like a YAML one, with the "only administrators"
+  notice instead of the YAML one.
 
 ### 2026-12-18 – Circulation skips open windows (hybrid.6)
 - Fixed: circulation opened the coldest room first, which with a window open was the room

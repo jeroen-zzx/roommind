@@ -105,6 +105,8 @@ export class RsScheduleSettings extends RsScheduleBase {
   @property({ type: Boolean }) public occupancyEco = false;
   /** Default name of a schedule created from the dialog. */
   @property({ type: String }) public roomName = "";
+  /** Fork (panel for every user): switches read-only for non-admins. */
+  @property({ type: Boolean }) public locked = false;
 
   @state() private _creating = false;
   /** Week of the active schedule for today's timeline; `_weekKey` = what it was read for. */
@@ -305,6 +307,7 @@ export class RsScheduleSettings extends RsScheduleBase {
           ? html`<rs-list-row
               switch
               wrap
+              .disabled=${this.locked}
               icon="mdi:clock-fast"
               .heading=${localize(PREHEAT_KEYS[this.preheatSides].label, l)}
               .secondary=${localize(PREHEAT_KEYS[this.preheatSides].sub, l)}
@@ -322,6 +325,7 @@ export class RsScheduleSettings extends RsScheduleBase {
       <rs-list-row
         switch
         wrap
+        .disabled=${this.locked}
         icon="mdi:gesture-tap"
         .heading=${localize("schedule.follow_device_setpoint_label", l)}
         .secondary=${this._followSubText(l)}

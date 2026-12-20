@@ -59,6 +59,8 @@ export class RsRoomHero extends LitElement {
   @property({ type: Boolean }) public vacationActive = false;
   @property({ attribute: false }) public vacationUntil: number | null = null;
   @property({ type: String }) public presenceAwayAction: PresenceAwayAction = "eco";
+  /** Fork (panel for every user): the rename button, for administrators only. */
+  @property({ type: Boolean }) public renameable = true;
 
   @state() private _editingName = false;
   @state() private _nameInput = "";
@@ -441,12 +443,16 @@ export class RsRoomHero extends LitElement {
   private _renderName() {
     return html`<div class="name-row">
       <h2>${this.config?.display_name || this.area.name}</h2>
-      <rs-icon-button
-        size="sm"
-        icon="mdi:pencil-outline"
-        .label=${localize("detail.rename", this._lang)}
-        @click=${this._onEditName}
-      ></rs-icon-button>
+      ${
+        this.renameable
+          ? html`<rs-icon-button
+              size="sm"
+              icon="mdi:pencil-outline"
+              .label=${localize("detail.rename", this._lang)}
+              @click=${this._onEditName}
+            ></rs-icon-button>`
+          : nothing
+      }
     </div>`;
   }
 
