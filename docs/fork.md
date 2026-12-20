@@ -416,7 +416,10 @@ features in bold.
 
 ## 10. Changelog (fork)
 
-### 2026-12-20 – Panel for every user (hybrid.7)
+### 2026-12-20 – Upstream 2.2.1, panel for every user (v2.2.1-hybrid.1)
+- Upstream v2.2.1 merged (safe-area insets on iPhone, switches show their state at once, mold
+  risk clears after 12 h, setback fallback to off). Only conflict: `const.py` (fork domain,
+  version 2.2.1).
 - The RoomMind Hybrid panel is in every user's sidebar. Non-admins get a family view: they
   change targets, mode, the control switch and overrides, and see the rest read-only. The
   setup stays with administrators (section 6b). The backend permissions did not change.
