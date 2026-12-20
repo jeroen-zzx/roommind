@@ -118,6 +118,8 @@ class HybridMasterManager:
         self._heating: bool | None = None
         # Room deficit (target - temperature, K) per TRV, from the last cycle's room states.
         self._trv_deficit: dict[str, float] = {}
+        # TRVs whose RoomMind room has a window or door open (RoomMind's own delays applied).
+        self._trv_airing: set[str] = set()
         # Mean temperature of the rooms with a radiator valve (the house, for W/K).
         self._house_temp: float | None = None
         self.last_decision: HybridMasterDecision = HybridMasterDecision()
@@ -333,9 +335,10 @@ class HybridMasterManager:
         state = state if state is not None else self.circ
         prefix = "[dry-run] " if dry else ""
         for entity_id, setpoint, mode in action.releases:
+            reason = "window_open" if entity_id in action.airing_released else action.reason
             if entity_id in self._room_trvs:
                 # RoomMind takes it back next cycle and writes the room's own setpoint.
-                _LOGGER.info("%scirculation: hand %s back to its RoomMind room (%s)", prefix, entity_id, action.reason)
+                _LOGGER.info("%scirculation: hand %s back to its RoomMind room (%s)", prefix, entity_id, reason)
                 continue
             _LOGGER.info(
                 "%scirculation: give %s back (setpoint %s, mode %s; %s)",
@@ -343,7 +346,7 @@ class HybridMasterManager:
                 entity_id,
                 setpoint,
                 mode,
-                action.reason,
+                reason,
             )
             if dry:
                 continue
@@ -412,6 +415,7 @@ class HybridMasterManager:
             check_takeover=not self.config.dry_run,
             heating=heating,
             deficits=self._trv_deficit,
+            airing=self._trv_airing,
         )
         await self._async_apply_circulation(action, errors)
         return action
@@ -429,6 +433,7 @@ class HybridMasterManager:
             "circulation_room_devices": sorted(set(circ.held) & self._room_trvs),
             "circulation_heating": self._heating,
             "circulation_deficits": {eid: self._trv_deficit[eid] for eid in circ.held if eid in self._trv_deficit},
+            "circulation_airing": sorted(self._trv_airing & set(self.config.circulation.trvs)),
         }
 
     def _track_heat_loss(self, now: datetime, reading: HeatSourceReading | None, outdoor: float | None = None) -> None:
@@ -503,13 +508,16 @@ class HybridMasterManager:
     def _update_deficits(
         self, rooms: dict[str, dict[str, Any]] | None, room_states: dict[str, dict[str, Any]] | None
     ) -> None:
-        """Target minus temperature of each TRV's RoomMind room (larger = colder)."""
+        """Target minus temperature of each TRV's RoomMind room (larger = colder), and the airing TRVs."""
         deficits: dict[str, float] = {}
+        airing: set[str] = set()
         temps: list[float] = []
         for area_id, room in (rooms or {}).items():
             rs = (room_states or {}).get(area_id) or {}
             current = parse_float(rs.get("current_temp"))
             trvs = get_trv_eids(room.get("devices") or [])
+            if rs.get("window_open") is True:
+                airing.update(trvs)
             if current is not None and trvs:
                 temps.append(current)  # heated rooms only: a garden "room" is no part of the house
             target = parse_float(rs.get("heat_target"))
@@ -520,6 +528,7 @@ class HybridMasterManager:
             for eid in trvs:
                 deficits[eid] = round(target - current, 2)
         self._trv_deficit = deficits
+        self._trv_airing = airing
         self._house_temp = round(sum(temps) / len(temps), 2) if temps else None
 
     def _end_escalation(self) -> None:

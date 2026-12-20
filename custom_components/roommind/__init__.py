@@ -255,11 +255,15 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
             sidebar_title="RoomMind" if DOMAIN == "roommind" else "RoomMind Hybrid",
             sidebar_icon="mdi:home-thermometer",
             frontend_url_path=DOMAIN,
-            require_admin=True,
+            # Fork: every user opens the panel; the WebSocket API keeps changes to admins
+            require_admin=False,
             config={
                 "_panel_custom": {
                     "name": "roommind-panel",
                     "embed_iframe": False,
+                    # Newer HA pads the panel by the safe area unless told otherwise, older HA never did;
+                    # the panel insets itself so its sticky toolbar can cover the iOS status bar
+                    "handle_safe_area": True,
                     "trust_external": False,
                     "js_url": f"/{DOMAIN}/roommind-panel.js?v={VERSION}",
                 }

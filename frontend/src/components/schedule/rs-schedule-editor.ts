@@ -956,7 +956,8 @@ export class RsScheduleEditor extends LitElement {
     const others = users.filter((u) => u.id !== this.roomId);
     return html`
       ${
-        !this._loaded?.itemId
+        // Fork: a non-admin never gets the item id (schedule/list is admin only)
+        !this._loaded?.itemId && isAdmin(this.hass)
           ? html`<div class="notice">
               <ha-icon icon="mdi:file-code-outline"></ha-icon>
               <span>${localize("schedule_editor.yaml_notice", l)}</span>

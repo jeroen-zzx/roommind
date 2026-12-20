@@ -1,4 +1,5 @@
 {
+  "error.unauthorized": "Alleen beheerders kunnen dit wijzigen.",
   "settings.hybrid_title": "Hybrid Master",
   "settings.intro.hybrid": "Verhoogt de hoofdthermostaat stapsgewijs als andere kamers warmte vragen en houdt de radiatoren in de hoofdzone in lijn.",
   "settings.summary.hybrid_on": "Aan · {count} vraaggroepen",

@@ -135,6 +135,29 @@ HOOKS: tuple[Hook, ...] = (
     Hook("frontend/src/types/index.ts", "hybrid_master?: Partial<HybridMasterSettings>;", "settings type"),
     Hook("frontend/src/utils/localize.ts", 'import nl from "../locales/nl.json";', "Dutch texts"),
     Hook("frontend/src/locales/en.json", '"settings.hybrid_title"', "English texts"),
+    # --- panel for every user (family view): admins manage, others change targets ----------
+    Hook("custom_components/roommind/__init__.py", "require_admin=False,", "panel open to every user"),
+    Hook("tests/test_panel_registration.py", 'kwargs["require_admin"] is False', "panel test follows the fork"),
+    Hook("frontend/src/roommind-panel.ts", "delete (tabLabels as Partial", "settings tab for admins"),
+    Hook("frontend/src/roommind-panel.ts", "if (!canManage(this.hass)) return;", "room order for admins"),
+    Hook("frontend/src/components/rs-room-detail.ts", "if (!this._mayEdit(part)) return;", "room dialogs limited"),
+    Hook("frontend/src/components/rs-room-detail.ts", "if (!this._mayEdit(section)) return;", "room dialogs limited"),
+    Hook("frontend/src/components/rs-room-detail.ts", ".renameable=${canManage(this.hass)}", "rename for admins"),
+    Hook("frontend/src/components/rs-room-detail.ts", ".locked=${!canManage(this.hass)}", "schedule switches"),
+    Hook("frontend/src/components/rs-schedule-settings.ts", ".disabled=${this.locked}", "schedule switches"),
+    Hook("frontend/src/components/room-detail/rs-room-hero.ts", "public renameable = true;", "rename button"),
+    Hook("frontend/src/components/dashboard/rs-room-card.ts", "if (!canManage(this.hass)) return nothing;", "set-up"),
+    Hook("frontend/src/components/analytics/rs-analytics-toolbar.ts", "canManage(this.hass)", "diagnostics"),
+    Hook("frontend/src/utils/schedule-api.ts", "if (isAdmin(hass) && isEditableSchedule(", "schedule read"),
+    Hook(
+        "frontend/src/card/roommind-room-card.ts", "private _canOpenPanel(): boolean {\n    return true;", "card link"
+    ),
+    Hook("frontend/src/locales/nl.json", '"error.unauthorized"', "Dutch admin-only text"),
+    Hook(
+        "frontend/src/components/schedule/rs-schedule-editor.ts",
+        "!this._loaded?.itemId && isAdmin(this.hass)",
+        "schedule notice for non-admins",
+    ),
     # --- security fixes in upstream files (reported upstream as well) -----------------------
     Hook(
         "custom_components/roommind/websocket_api.py",
@@ -171,6 +194,8 @@ FORK_FILES: tuple[str, ...] = (
     "frontend/src/utils/panel-path.ts",
     "frontend/src/utils/chart-tooltip-escape.test.ts",
     "tests/_fork_domain.py",
+    "frontend/src/utils/family.ts",
+    "frontend/src/utils/family.test.ts",
     "docs/fork.md",
 )
 

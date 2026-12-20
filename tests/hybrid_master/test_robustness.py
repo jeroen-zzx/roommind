@@ -313,6 +313,37 @@ def test_a_held_trv_in_a_room_that_got_too_warm_is_swapped_for_a_colder_one():
     assert again.reason == "holding_open"
 
 
+def test_circulation_never_opens_a_trv_in_a_room_with_a_window_open():
+    cfg = CirculationConfig(trvs=[HALL, BATH, STUDY], open_delay_minutes=0, min_open=1)
+    deficits = {HALL: 0.5, BATH: 0.2, STUDY: 3.0}  # the airing study is the coldest room
+    action = evaluate_circulation(
+        CirculationState(), cfg, T0, [_flow(HALL), _flow(BATH), _flow(STUDY)], [], deficits=deficits, airing=[STUDY]
+    )
+    assert action.opens == [(HALL, 30.0)]
+    none_left = evaluate_circulation(CirculationState(), cfg, T0, [_flow(STUDY)], [], deficits=deficits, airing={STUDY})
+    assert none_left.reason == "not_enough_candidates" and not none_left.opens
+
+
+def test_a_held_trv_is_handed_back_at_once_when_its_window_opens_and_replaced_without_delay():
+    cfg = CirculationConfig(trvs=[STUDY, HALL], open_delay_minutes=30, close_delay_minutes=30, min_open=1)
+    state = CirculationState()
+    evaluate_circulation(state, cfg, T0, [_flow(STUDY), _flow(HALL)], [], heating=True)
+    assert set(state.held) == {STUDY}
+    action = evaluate_circulation(
+        state, cfg, T0 + timedelta(minutes=40), [_flow(STUDY, sp=30.0), _flow(HALL)], [], heating=True, airing=[STUDY]
+    )
+    assert action.releases == [(STUDY, 17.0, "heat")] and action.airing_released == [STUDY]
+    assert action.opens == [(HALL, 30.0)] and set(state.held) == {HALL}
+
+
+def test_an_open_radiator_in_an_airing_room_still_counts_as_flow_until_it_closes():
+    cfg = CirculationConfig(trvs=[HALL, STUDY], open_delay_minutes=0, min_open=1)
+    action = evaluate_circulation(
+        CirculationState(), cfg, T0, [_flow(HALL), _flow(STUDY, open_=True)], [], airing=[STUDY]
+    )
+    assert action.others_open == [STUDY] and not action.opens and action.reason == "flow_ok"
+
+
 # --- room quorum -----------------------------------------------------------------------------------
 
 

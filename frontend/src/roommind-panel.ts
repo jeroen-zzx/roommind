@@ -29,6 +29,7 @@ import "./components/schedule/rs-schedule-overview";
 import type { RsScheduleEditor } from "./components/schedule/rs-schedule-editor";
 import "./components/shared/rs-icon-button";
 import { panelUrl } from "./utils/panel-path";
+import { canManage, showAdminOnly } from "./utils/family";
 
 type TabId = "areas" | "analytics" | "schedules" | "settings";
 
@@ -127,6 +128,20 @@ export class RoomMindPanel extends LitElement {
         color: var(--primary-text-color);
         background: var(--primary-background-color);
         min-height: 100vh;
+        box-sizing: border-box;
+        --rs-safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+        --rs-safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+        /* the panel registers with handle_safe_area, so HA leaves these insets to it */
+        padding: 0
+          var(
+            --safe-area-content-inset-right,
+            var(--safe-area-inset-right, env(safe-area-inset-right, 0px))
+          )
+          var(--rs-safe-bottom)
+          var(
+            --safe-area-content-inset-left,
+            var(--safe-area-inset-left, env(safe-area-inset-left, 0px))
+          );
 
         /* Round the corners of all MDC-based inputs (ha-textfield, ha-select,
          ha-entity-picker, ha-combo-box) to match the rest of the design.
@@ -137,11 +152,12 @@ export class RoomMindPanel extends LitElement {
         --md-outlined-text-field-container-shape: 8px;
       }
 
+      /* covers the status bar strip, so content stuck under it can't show through */
       .toolbar {
         display: flex;
         align-items: center;
-        height: 56px;
-        padding: 0 12px;
+        height: calc(56px + var(--rs-safe-top));
+        padding: var(--rs-safe-top) 12px 0;
         font-size: 20px;
         background-color: var(--app-header-background-color, var(--primary-background-color));
         color: var(--app-header-text-color, var(--primary-text-color));
@@ -199,7 +215,7 @@ export class RoomMindPanel extends LitElement {
         padding: 0 16px;
         background: var(--primary-background-color);
         position: sticky;
-        top: 56px;
+        top: calc(56px + var(--rs-safe-top));
         z-index: 3;
       }
 
@@ -369,6 +385,8 @@ export class RoomMindPanel extends LitElement {
       schedules: localize("panel.tab.schedules", l),
       settings: localize("panel.tab.settings", l),
     };
+    // Fork (panel for every user): settings are for administrators
+    if (!canManage(this.hass)) delete (tabLabels as Partial<Record<TabId, string>>).settings;
 
     if (this._isEditing()) {
       return html`
@@ -429,7 +447,7 @@ export class RoomMindPanel extends LitElement {
         <div class="title">${title}</div>
         ${this._renderSaveIndicator()}
         ${
-          !inDetail && this._activeTab === "areas" && this._roomsLoaded
+          !inDetail && this._activeTab === "areas" && this._roomsLoaded && canManage(this.hass)
             ? html`<rs-icon-button
                 icon="mdi:pencil"
                 .label=${localize("panel.edit_rooms", l)}
@@ -521,7 +539,7 @@ export class RoomMindPanel extends LitElement {
             ></rs-schedule-overview>`
           : this._renderAreas();
       case "settings":
-        return this._renderSettings();
+        return canManage(this.hass) ? this._renderSettings() : this._renderAreas();
       default:
         return nothing;
     }
@@ -643,6 +661,7 @@ export class RoomMindPanel extends LitElement {
   /** The settings category shown as its own page (narrow layout), else "". */
   private _settingsSubpage() {
     if (this._activeTab !== "settings" || this._selectedAreaId || this._wide) return "";
+    if (!canManage(this.hass)) return "";
     return resolveSettingsCategory(
       this._settingsCategory,
       this._roomsWithoutArea.length > 0,
@@ -660,6 +679,10 @@ export class RoomMindPanel extends LitElement {
 
   /** A room dialog links to a settings category (e.g. presence while it is off). */
   private _onOpenSettings(e: CustomEvent<{ category: string }>) {
+    if (!canManage(this.hass)) {
+      showAdminOnly(this, this.hass);
+      return;
+    }
     this._selectedAreaId = null;
     this._activeTab = "settings";
     this._settingsCategory = e.detail.category;
@@ -885,6 +908,7 @@ export class RoomMindPanel extends LitElement {
   }
 
   private _startEditing = () => {
+    if (!canManage(this.hass)) return;
     this._editing = true;
     window.addEventListener("keydown", this._onEditKey);
   };
@@ -1069,7 +1093,10 @@ export class RoomMindPanel extends LitElement {
       this._activeTab = "analytics";
       this._selectedAreaId = null;
       this._analyticsRoom = "";
-    } else if (path === "/settings" || path.startsWith("/settings/")) {
+    } else if (
+      (path === "/settings" || path.startsWith("/settings/")) &&
+      !(this.hass && !canManage(this.hass))
+    ) {
       this._activeTab = "settings";
       this._selectedAreaId = null;
       const requested = decodeURIComponent(path.slice(10));

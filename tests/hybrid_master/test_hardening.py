@@ -297,3 +297,20 @@ def test_heat_loss_uses_the_heated_rooms_not_the_garden():
     }
     manager._update_deficits(rooms, states)
     assert manager._house_temp == 19.0
+
+
+def test_rooms_with_a_window_open_mark_their_trvs_as_airing():
+    manager = HybridMasterManager(_hass({}))
+    rooms = {
+        "living": {"devices": [{"entity_id": ZONE, "type": "trv"}]},
+        "bedroom": {"devices": [{"entity_id": ROOM, "type": "trv"}]},
+    }
+    states = {
+        "living": {"current_temp": 21.0, "heat_target": 21.0, "window_open": False},
+        "bedroom": {"current_temp": 15.0, "heat_target": 18.0, "window_open": True},
+    }
+    manager._update_deficits(rooms, states)
+    assert manager._trv_airing == {ROOM}
+    states["bedroom"]["window_open"] = False
+    manager._update_deficits(rooms, states)
+    assert manager._trv_airing == set()

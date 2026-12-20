@@ -28,6 +28,7 @@ import "./rs-heat-source-section";
 import "./shared/rs-edit-dialog";
 import "./shared/rs-confirm-dialog";
 import "./shared/rs-list-card";
+import { canEditSection, canManage, showAdminOnly } from "../utils/family";
 import "./shared/rs-list-row";
 import "./shared/rs-segmented";
 import "./shared/rs-field";
@@ -396,8 +397,10 @@ export class RsRoomDetail extends LitElement {
         /* sticky only while it fits; a taller column scrolls with the page */
         .col.left {
           position: sticky;
-          top: var(--rs-sticky-top, 72px);
-          max-height: calc(100vh - var(--rs-sticky-top, 72px) - 16px);
+          top: calc(72px + var(--rs-safe-top, 0px));
+          max-height: calc(
+            100vh - 72px - var(--rs-safe-top, 0px) - 16px - var(--rs-safe-bottom, 0px)
+          );
           overflow-y: auto;
           overscroll-behavior: contain;
           scrollbar-width: thin;
@@ -519,20 +522,31 @@ export class RsRoomDetail extends LitElement {
 
   private _openEdit = (section: EditableSection) => (e?: Event) => {
     e?.stopPropagation();
+    if (!this._mayEdit(section)) return;
     this._focusDevice = "";
     this._editing = section;
   };
 
   private _onScheduleEditClick(e: CustomEvent<{ part?: ScheduleCardPart } | undefined>) {
     e.stopPropagation();
+    const part = e.detail?.part ?? "schedule";
+    if (!this._mayEdit(part)) return;
     this._focusDevice = "";
-    this._editing = e.detail?.part ?? "schedule";
+    this._editing = part;
   }
 
   private _onDevicesEditClick(e: CustomEvent<{ entityId?: string } | undefined>) {
     e.stopPropagation();
+    if (!this._mayEdit("devices")) return;
     this._focusDevice = e.detail?.entityId ?? "";
     this._editing = "devices";
+  }
+
+  /** Fork (panel for every user): non-admins open only what they may change; a toast says why. */
+  private _mayEdit(section: EditableSection): boolean {
+    if (canEditSection(this.hass, section, this.config !== null)) return true;
+    showAdminOnly(this, this.hass);
+    return false;
   }
 
   private _closeEdit = () => {
@@ -594,6 +608,7 @@ export class RsRoomDetail extends LitElement {
             .vacationActive=${this.vacationActive}
             .vacationUntil=${this.vacationUntil}
             .presenceAwayAction=${this.presenceAwayAction}
+            .renameable=${canManage(this.hass)}
             @display-name-changed=${this._onDisplayNameChanged}
           >
             ${
@@ -614,7 +629,7 @@ export class RsRoomDetail extends LitElement {
                 : nothing
             }
           </rs-room-hero>
-          ${outdoor ? nothing : this._renderControlCard()}
+          ${outdoor || (!this.config && !canManage(this.hass)) ? nothing : this._renderControlCard()}
         </div>
         <div class="col right">
           ${outdoor ? this._renderSensorsCard() : this._renderSectionCards()}
@@ -732,6 +747,7 @@ export class RsRoomDetail extends LitElement {
           .presenceActive=${this._presenceActive()}
           .occupancyEco=${this._occupancyEcoEnabled && this._selectedOccupancySensors.size > 0}
           .editing=${false}
+          .locked=${!canManage(this.hass)}
           @preheat-changed=${this._onPreheatChanged}
           @follow-device-setpoint-changed=${this._onFollowDeviceSetpointChanged}
         ></rs-schedule-settings>
@@ -877,15 +893,21 @@ export class RsRoomDetail extends LitElement {
   /** Outdoor flag, analytics and removal: there for every room, outdoor ones included. */
   private _renderRoomCard() {
     const l = this.hass.language;
+    const manage = canManage(this.hass);
+    if (!manage && !this.config) return nothing;
     return html`<rs-list-card>
-      <rs-list-row
-        switch
-        icon="mdi:tree"
-        .heading=${localize("room.outdoor_toggle", l)}
-        .secondary=${localize("room.outdoor_hint", l)}
-        .checked=${this._isOutdoor}
-        @toggle-changed=${this._onOutdoorToggle}
-      ></rs-list-row>
+      ${
+        manage
+          ? html`<rs-list-row
+              switch
+              icon="mdi:tree"
+              .heading=${localize("room.outdoor_toggle", l)}
+              .secondary=${localize("room.outdoor_hint", l)}
+              .checked=${this._isOutdoor}
+              @toggle-changed=${this._onOutdoorToggle}
+            ></rs-list-row>`
+          : nothing
+      }
       ${
         this.config
           ? html`<rs-list-row
@@ -899,14 +921,18 @@ export class RsRoomDetail extends LitElement {
                 )}
                 @row-click=${this._onOpenAnalytics}
               ></rs-list-row>
-              <rs-list-row
-                clickable
-                variant="danger"
-                icon="mdi:delete-outline"
-                .heading=${localize("detail.delete", l)}
-                .secondary=${localize("detail.delete_sub", l)}
-                @row-click=${this._onDeleteClick}
-              ></rs-list-row>`
+              ${
+                manage
+                  ? html`<rs-list-row
+                      clickable
+                      variant="danger"
+                      icon="mdi:delete-outline"
+                      .heading=${localize("detail.delete", l)}
+                      .secondary=${localize("detail.delete_sub", l)}
+                      @row-click=${this._onDeleteClick}
+                    ></rs-list-row>`
+                  : nothing
+              }`
           : nothing
       }
     </rs-list-card>`;
@@ -969,7 +995,7 @@ export class RsRoomDetail extends LitElement {
           open
           icon="mdi:thermometer"
           .heading=${localize(
-            this.presenceAwayAction === "away"
+            this.presenceAwayAction === "away" && canManage(this.hass)
               ? "detail.schedule.dialog_temps_away"
               : "detail.schedule.dialog_temps",
             lang,
@@ -985,7 +1011,7 @@ export class RsRoomDetail extends LitElement {
             .comfortCool=${this._comfortCool}
             .ecoHeat=${this._ecoHeat}
             .ecoCool=${this._ecoCool}
-            .showAway=${this.presenceAwayAction === "away"}
+            .showAway=${this.presenceAwayAction === "away" && canManage(this.hass)}
             .awayHeat=${this._awayHeat}
             .awayCool=${this._awayCool}
             .climateMode=${this._climateMode}

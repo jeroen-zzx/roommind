@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
 
 from ..const import (
@@ -1120,7 +1121,14 @@ async def async_idle_device(
             elif probing and current_temp_attr is not None:
                 # may be the device refusing the value
                 setback_limits.sent(
-                    entity_id, side, probe_start, ha_t, sent_at, before=float(current_temp_attr), ok=False
+                    entity_id,
+                    side,
+                    probe_start,
+                    ha_t,
+                    sent_at,
+                    before=float(current_temp_attr),
+                    ok=False,
+                    invalid=isinstance(err, ServiceValidationError),
                 )
             return False
         if probing and current_temp_attr is not None:

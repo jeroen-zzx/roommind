@@ -70,6 +70,7 @@ Upstream files the fork changes. `scripts/check_fork_hooks.py` checks each of th
 | `frontend/src/types/index.ts` | `HybridMaster*` types, `GlobalSettings.hybrid_master` | Types |
 | `frontend/src/utils/localize.ts` | `nl` import and registration | Dutch texts |
 | `frontend/src/locales/en.json` | Added `hybrid.*` keys | English texts |
+| `__init__.py`, `roommind-panel.ts`, `rs-room-detail.ts`, `room-detail/rs-room-hero.ts`, `rs-schedule-settings.ts`, `schedule/rs-schedule-editor.ts`, `dashboard/rs-room-card.ts`, `analytics/rs-analytics-toolbar.ts`, `utils/schedule-api.ts`, `card/roommind-room-card.ts`, `tests/test_panel_registration.py` | Panel `require_admin=False`; family view through `utils/family.ts` (section 6b) | Household members without admin rights use the panel; upstream made it admin-only on 2026-11-16 |
 | `tests/conftest.py` | `from . import _fork_domain` as first import | Upstream tests run as `roommind` (section 3) |
 | `tests/test_websocket_api.py` | Registered command count 13 → 15 (Hybrid Master status and insights); two `hybrid_master` save tests | Tests |
 
@@ -267,6 +268,11 @@ in the changelog below.
   (default on): circulation TRVs of RoomMind rooms are ordered by target minus room
   temperature; a held one whose room is 1 K above target is swapped for one at least 0.5 K
   colder, at most every 30 min. **Open to** (default: the TRV's maximum) sets the open setpoint.
+  **Never into an open window:** a circulation TRV whose RoomMind room has a window or door open
+  (after the room's own open delay) is not opened, and a held one is handed back at once (log
+  reason `window_open`); a replacement opens without the open delay. A radiator there that is
+  still open counts as flow until RoomMind has closed it. Attribute `circulation_airing` lists
+  the circulation TRVs skipped for this.
   **Required** with a heat pump: without circulation TRVs Hybrid Master does not steer live
   (reason `circulation_required`; dry-run still evaluates).
 - **Circulation TRV in a RoomMind room:** while held open the coordinator adds it to the room's
@@ -319,6 +325,24 @@ in the changelog below.
 - **Radiators (optional):** per TRV of a RoomMind room the radiator type (11/21/22/33,
   convector, floor heating) and size, or the datasheet output at 75/65/20 °C
   (`radiators.py`, EN 442 with exponent 1.3/1.4/1.1). Used only by the insights.
+
+## 6b. Panel for every user (family view)
+
+Upstream made the panel admin-only (2026-11-16): it edits the whole setup, so other users
+only had the dashboard card. The fork opens it to every user (`require_admin=False`) and
+keeps the setup with administrators. Nothing changes in the WebSocket API: it already
+refuses non-admins everything except a room's comfort and eco targets, its climate mode and
+control switch (`_USER_ROOM_FIELDS`), and overrides. The frontend asks `utils/family.ts`
+what to offer, so a non-admin never gets a control the backend refuses:
+
+- **Offered:** overview with quick overrides, room pages (override, control switch, climate
+  mode, comfort and eco targets), schedules and analytics to look at, Hybrid Master card.
+- **Admin only:** the Settings tab (and its links), room order and hiding, setting a room up,
+  renaming, outdoor flag, removing a room, devices, sensors, presence, covers, heat source,
+  schedule assignment, price shift, manual-override duration, the pre-heat and follow-device
+  switches, away targets, diagnostics. Clicking one of those parts shows "Only administrators
+  can change this".
+- Schedules are read through `schedule.get_schedule`; `schedule/list` is admin only.
 
 ## 7. CI on the fork
 
@@ -391,6 +415,23 @@ separate targets) and keep the phone question as a small automation; then the tw
 features in bold.
 
 ## 10. Changelog (fork)
+
+### 2026-12-20 – Upstream 2.2.1, panel for every user (v2.2.1-hybrid.1)
+- Upstream v2.2.1 merged (safe-area insets on iPhone, switches show their state at once, mold
+  risk clears after 12 h, setback fallback to off). Only conflict: `const.py` (fork domain,
+  version 2.2.1).
+- The RoomMind Hybrid panel is in every user's sidebar. Non-admins get a family view: they
+  change targets, mode, the control switch and overrides, and see the rest read-only. The
+  setup stays with administrators (section 6b). The backend permissions did not change.
+- Fixed on the way: a non-admin opening a schedule made in the UI failed on the admin-only
+  `schedule/list`; such a schedule is now read like a YAML one, with the "only administrators"
+  notice instead of the YAML one.
+
+### 2026-12-18 – Circulation skips open windows (hybrid.6)
+- Fixed: circulation opened the coldest room first, which with a window open was the room
+  being aired, so the heat pump heated into the open window. TRVs of rooms with a window or
+  door open are no longer opened, a held one is handed back at once and replaced without the
+  open delay. New attribute `circulation_airing` on the status sensor.
 
 ### 2026-12-17 – Radiator type list fix (hybrid.5)
 - Fixed (found live): the radiator type list showed all choices as one block of text with

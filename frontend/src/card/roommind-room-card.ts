@@ -331,9 +331,9 @@ export class RoomMindRoomCard extends LitElement {
     `;
   }
 
-  /** The panel is admin-only; other users get the room name as plain text. */
+  /** Fork: the panel is open to every user (non-admins get its family view). */
   private _canOpenPanel(): boolean {
-    return this.hass.user?.is_admin === true;
+    return true;
   }
 
   private _roomPath(): string {

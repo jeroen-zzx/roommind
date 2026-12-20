@@ -22,6 +22,7 @@ import { tokens, srOnly } from "../../styles/tokens";
 import "../shared/rs-segmented";
 import "../shared/rs-hint-chip";
 import { panelUrl } from "../../utils/panel-path";
+import { canManage } from "../../utils/family";
 
 /** Height of every room card, whatever it shows (design system: the card never grows). */
 export const ROOM_CARD_HEIGHT = 272;
@@ -680,6 +681,8 @@ export class RsRoomCard extends LitElement {
   }
 
   private _setupButton() {
+    // Fork (panel for every user): setting a room up is for administrators
+    if (!canManage(this.hass)) return nothing;
     return html`<button type="button" class="setup" @click=${this._onOpen}>
       ${localize("card.set_up", this._lang)}
     </button>`;
