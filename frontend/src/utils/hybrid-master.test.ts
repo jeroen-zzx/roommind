@@ -99,3 +99,15 @@ describe("room demand", () => {
     expect(withHybridDefaults({}).circulation.open_setpoint).toBeNull();
   });
 });
+
+describe("basis room", () => {
+  it("defaults to none and keeps a stored room", () => {
+    expect(withHybridDefaults({}).basis_room).toBeNull();
+    expect(withHybridDefaults({ basis_room: "living_room" }).basis_room).toBe("living_room");
+  });
+
+  it("saves an empty choice as null", () => {
+    const cfg = { ...withHybridDefaults({ enabled: true }), basis_room: "" };
+    expect(hybridForSave(cfg).basis_room).toBeNull();
+  });
+});

@@ -562,6 +562,7 @@ export class RsSettingsHybrid extends RsSettingsBase {
       <h3 class="section-title">${localize("hybrid.section_master", l)}</h3>
       <div class="stack">
         ${this._entityPicker(l, "master_thermostat", "hybrid.master_thermostat", "hybrid.master_thermostat_hint", ["climate"], this._freeForWritingOrSelf(cfg.master_thermostat))}
+        ${this._renderBasisRoom(l)}
         <rs-field
           .label=${localize("hybrid.master_zone_trvs", l)}
           .info=${localize("hybrid.master_zone_trvs_hint", l)}
@@ -577,6 +578,39 @@ export class RsSettingsHybrid extends RsSettingsBase {
         </rs-field>
       </div>
     </div>`;
+  }
+
+  /** The RoomMind room whose schedule the master follows (basis room). */
+  private _renderBasisRoom(l: string) {
+    const NONE = "__none__";
+    const current = this.hybridMaster.basis_room;
+    const rooms = Object.entries(this.rooms)
+      .filter(([areaId, room]) => !room.is_outdoor || areaId === current)
+      .map(([areaId]) => areaId)
+      .sort((a, b) => this._areaName(a).localeCompare(this._areaName(b)));
+    if (current && !rooms.includes(current)) rooms.unshift(current);
+    return html`<rs-field
+        .label=${localize("hybrid.basis_room", l)}
+        .info=${localize("hybrid.basis_room_hint", l)}
+      >
+        <ha-select
+          .label=${localize("hybrid.basis_room", l)}
+          .value=${current ?? NONE}
+          .options=${[
+            { value: NONE, label: localize("hybrid.basis_room_none", l) },
+            ...rooms.map((areaId) => ({ value: areaId, label: this._areaName(areaId) })),
+          ]}
+          @selected=${(e: Event) => {
+            const v = getSelectValue(e) || NONE;
+            const next = v === NONE ? null : v;
+            if (next === current) return;
+            this._update({ basis_room: next });
+          }}
+          @closed=${(e: Event) => e.stopPropagation()}
+          fixedMenuPosition
+        ></ha-select>
+      </rs-field>
+      ${current ? html`<p class="note">${localize("hybrid.basis_room_note", l)}</p>` : nothing}`;
   }
 
   private _renderGroups(l: string) {

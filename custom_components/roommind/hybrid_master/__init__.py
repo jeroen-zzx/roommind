@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import statistics
 import time
 from dataclasses import replace
@@ -13,8 +14,16 @@ from homeassistant.const import EVENT_CALL_SERVICE
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.util import dt as dt_util
 
-from ..const import DEFAULT_OUTDOOR_HEATING_MAX, DOMAIN, ROOMMIND_CONTEXT_ID, make_roommind_context
+from ..const import (
+    CLIMATE_MODE_AUTO,
+    DEFAULT_OUTDOOR_HEATING_MAX,
+    DOMAIN,
+    OVERRIDE_CUSTOM,
+    ROOMMIND_CONTEXT_ID,
+    make_roommind_context,
+)
 from ..utils.device_utils import get_trv_eids
+from ..utils.schedule_utils import mask_override_band, override_until_for_room
 from .circulation import (
     CirculationAction,
     CirculationState,
@@ -68,6 +77,8 @@ _TOLERANCE = 0.15
 # Log a write by another controller the first time and then every this many times.
 _FOREIGN_LOG_EVERY = 10
 _FOREIGN_FORGET = timedelta(hours=24)
+# A master setpoint equal to a value this layer sent this recently is its own echo, not a dial.
+_OWN_ECHO_WINDOW = timedelta(minutes=15)
 # climate services that change what a master-zone TRV or the master does.
 _WATCHED_SERVICES = {"set_temperature", "set_hvac_mode", "set_preset_mode", "turn_on", "turn_off"}
 
@@ -128,6 +139,10 @@ class HybridMasterManager:
         if self._state_store is None and isinstance(hass, HomeAssistant):
             self._state_store = EscalationStateStore(hass, DOMAIN)
         self._state_restored = False
+        # Basis room (fork extension): the master's setpoint seen last cycle, to notice a dial,
+        # and the values sent to the master lately with when (their echo is not a dial).
+        self._last_master_seen: float | None = None
+        self._recent_master_writes: list[tuple[float, datetime]] = []
 
     async def async_prepare(self, settings: dict[str, Any] | None = None) -> None:
         """Config and saved state before RoomMind processes its rooms (fork hook in the coordinator).
@@ -642,6 +657,100 @@ class HybridMasterManager:
             return sp
         return parse_float(attrs.get("target_temp_low"))
 
+    def _room_basis(
+        self,
+        rooms: dict[str, dict[str, Any]] | None,
+        room_states: dict[str, dict[str, Any]] | None,
+    ) -> tuple[float | None, float | None]:
+        """The basis from the master's room: its heating target now, and its away temperature.
+
+        The heating target carries the room's schedule, override and RoomMind presence. The away
+        temperature applies once this layer's own presence entity reports away (debounced in
+        escalation.py); not while the room holds an override or is already set back for absence.
+        (None, None) without a basis room or a target: the master's own setpoint is the basis.
+        """
+        area = self.config.basis_room
+        if not area or not rooms or not room_states:
+            return None, None
+        room = rooms.get(area)
+        live = room_states.get(area)
+        if room is None or live is None or room.get("is_outdoor", False):
+            return None, None
+        heat = parse_float(live.get("heat_target"))
+        if heat is None:
+            return None, None
+        heat = _round_half(heat)
+        away: float | None = None
+        if not live.get("override_active") and not live.get("presence_away"):
+            away_heat = parse_float(room.get("away_heat"))
+            if away_heat is not None and away_heat < heat:
+                away = _round_half(away_heat)
+        return heat, away
+
+    def _remember_master_write(self, value: float, now: datetime) -> None:
+        """Keep the values sent to the master in the last ``_OWN_ECHO_WINDOW``."""
+        self._recent_master_writes = [
+            (v, at) for v, at in self._recent_master_writes if now - at < _OWN_ECHO_WINDOW
+        ] + [(value, now)]
+
+    def _is_recent_own_write(self, value: float, now: datetime) -> bool:
+        return any(abs(value - v) < _TOLERANCE and now - at < _OWN_ECHO_WINDOW for v, at in self._recent_master_writes)
+
+    async def _async_dial_as_override(
+        self,
+        current: float | None,
+        basis: float,
+        room_states: dict[str, dict[str, Any]] | None,
+        now: datetime,
+    ) -> float | None:
+        """Someone set the master by hand: hold that value on its room, as the room's override.
+
+        The override lasts the room's override duration (by default until the next schedule
+        block), like a dial on any RoomMind room. Returns the new basis, or None for no dial:
+        no change since last cycle, the room's own target, or this layer's own echo.
+        """
+        area = self.config.basis_room
+        previous = self._last_master_seen
+        if (
+            self.config.dry_run
+            or not area
+            or current is None
+            or previous is None
+            or abs(current - previous) < _TOLERANCE
+            or abs(current - basis) < _TOLERANCE
+            or self._is_recent_own_write(current, now)
+        ):
+            return None
+        data = getattr(self.hass, "data", None)
+        store = (data.get(DOMAIN) or {}).get("store") if isinstance(data, dict) else None
+        if store is None:
+            return None
+        room = store.get_room(area)
+        if room is None:
+            return None
+        live = (room_states or {}).get(area) or {}
+        cool = parse_float(live.get("cool_target"))
+        heat, cool = mask_override_band(
+            current, cool if cool is not None and cool >= current else None, room.get("climate_mode", CLIMATE_MODE_AUTO)
+        )
+        try:
+            await store.async_update_room(
+                area,
+                {
+                    "override_heat": heat,
+                    "override_cool": cool,
+                    "override_until": override_until_for_room(self.hass, room),
+                    "override_type": OVERRIDE_CUSTOM,
+                },
+            )
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Hybrid Master: could not hold the dialled %s on room '%s'", current, area)
+            return None
+        _LOGGER.info(
+            "Hybrid Master: %s set to %s by hand, held on room '%s'", self.config.master_thermostat, current, area
+        )
+        return current
+
     def _read_master_measured_temp(self) -> float | None:
         """Read the temperature measured by the master thermostat (`current_temperature`)."""
         if not self.config.master_thermostat or self.hass is None:
@@ -685,6 +794,7 @@ class HybridMasterManager:
             # A heat pump without a guaranteed open radiator: refuse to steer live.
             skip_reason = "circulation_required"
         if skip_reason:
+            self._last_master_seen = None  # not watching: no dial to notice on return
             skip_errors: list[str] = []
             await self._async_release_circulation(skip_errors)
             restoring = False
@@ -717,10 +827,16 @@ class HybridMasterManager:
         circulation_action = await self._async_run_circulation(eval_now, circulation_errors, heat_source)
         held = set(self.circ.held)
 
+        room_demand_cfg = self.config.room_demand
+        if self.config.basis_room:
+            # The basis room is the master's own room: its heat comes from the master, not a raise.
+            room_demand_cfg = replace(
+                room_demand_cfg, exclude_rooms=[*room_demand_cfg.exclude_rooms, self.config.basis_room]
+            )
         room_demand: RoomDemandResult = evaluate_room_demand(
             rooms,
             room_states,
-            self.config.room_demand,
+            room_demand_cfg,
             climate_control_active=climate_control_active,
             exclude_trvs=held,
             outdoor_heating_max=outdoor_heating_max,
@@ -742,6 +858,12 @@ class HybridMasterManager:
         season = self._read_string_entity(self.config.season_sensor)
         is_home = self._read_presence()
         current_master_sp = self._read_master_setpoint()
+        scheduled_basis, scheduled_away = self._room_basis(rooms, room_states)
+        if scheduled_basis is not None:
+            dialed = await self._async_dial_as_override(current_master_sp, scheduled_basis, room_states, eval_now)
+            if dialed is not None:
+                scheduled_basis, scheduled_away = dialed, None
+        self._last_master_seen = current_master_sp
 
         eco_cfg = self.config.economic_boost
         cop = self._read_numeric_entity(eco_cfg.cop_sensor) if eco_cfg.enabled else None
@@ -774,6 +896,8 @@ class HybridMasterManager:
             electricity_price_eur_kwh=elec_price,
             gas_price_raw=gas_price,
             measured_temp=self._read_master_measured_temp(),
+            scheduled_basis=scheduled_basis,
+            scheduled_away_basis=scheduled_away,
         )
         esc: EscalationResult = evaluate_escalation(self.state, ctx)
         self._track_heat_loss(eval_now, heat_source, outdoor_temp)
@@ -797,6 +921,7 @@ class HybridMasterManager:
             self.state.last_written_target = sync.master_target_sent
             self.state.last_written_at = eval_now
             remember_written_target(self.state, sync.master_target_sent)
+            self._remember_master_write(sync.master_target_sent, eval_now)
 
         decision = HybridMasterDecision(
             active=esc.active,
@@ -810,6 +935,8 @@ class HybridMasterManager:
             demanding_entities=demand.demanding_entities,
             metadata={
                 "dry_run": self.config.dry_run,
+                # Where the basis came from: the master's RoomMind room, or its own setpoint.
+                "basis_source": "room" if scheduled_basis is not None else "master",
                 "system_mode": self.config.system_mode,
                 "heat_pump_capacity_kw": self.config.heat_pump_capacity_kw,
                 "heat_source_driver": self.config.heat_source_driver,
@@ -849,3 +976,8 @@ def _merge_room_demand(demand: DemandEvaluationResult, rooms: RoomDemandResult) 
     targets = [t for t in (demand.highest_secondary_target, rooms.highest_target) if t is not None]
     demand.highest_secondary_target = max(targets) if targets else None
     return demand
+
+
+def _round_half(value: float) -> float:
+    """Round to 0.5, halves up: the step of thermostats such as Tado."""
+    return math.floor(value * 2 + 0.5) / 2

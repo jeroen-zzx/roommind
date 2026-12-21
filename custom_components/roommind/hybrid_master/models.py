@@ -138,6 +138,9 @@ class HybridMasterConfig:
     # Shown next to Hybrid Master in the Analytics chart (e.g. the template helper it replaces).
     compare_entity: str | None = None
     master_zone_trvs: list[str] = field(default_factory=list)
+    # RoomMind room (area id) whose target is the master's basis: the thermostat's own schedule.
+    # None = the master's own setpoint is the basis (its schedule lives elsewhere).
+    basis_room: str | None = None
     demand_groups: list[DemandGroupConfig] = field(default_factory=list)
     escalation: EscalationConfig = field(default_factory=EscalationConfig)
     economic_boost: EconomicBoostConfig = field(default_factory=EconomicBoostConfig)
@@ -232,6 +235,7 @@ class HybridMasterConfig:
             season_sensor=raw.get("season_sensor") or None,
             compare_entity=raw.get("compare_entity") or None,
             master_zone_trvs=[str(t) for t in (raw.get("master_zone_trvs") or []) if t],
+            basis_room=str(raw.get("basis_room") or "") or None,
             demand_groups=demand_groups,
             escalation=escalation,
             economic_boost=economic_boost,

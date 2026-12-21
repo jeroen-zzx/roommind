@@ -48,6 +48,7 @@ def status_attributes(decision: HybridMasterDecision) -> dict[str, Any]:
     return {
         "active": decision.active,
         "dry_run": bool(meta.get("dry_run", False)),
+        "basis_source": meta.get("basis_source"),
         "economic_boost_active": decision.economic_boost_active,
         "step_size": decision.step_size,
         "highest_room_target": decision.highest_secondary_target,

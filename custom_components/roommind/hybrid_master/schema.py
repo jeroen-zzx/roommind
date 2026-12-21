@@ -145,6 +145,7 @@ HYBRID_MASTER_SCHEMA = vol.Schema(
         vol.Optional("season_sensor"): _ENTITY,
         vol.Optional("compare_entity"): _ENTITY,
         vol.Optional("master_zone_trvs"): _ENTITY_LIST,
+        vol.Optional("basis_room"): vol.Any(None, vol.All(str, vol.Length(max=255))),
         vol.Optional("demand_groups"): vol.All([_DEMAND_GROUP], vol.Length(max=MAX_DEMAND_GROUPS)),
         vol.Optional("escalation"): _ESCALATION,
         vol.Optional("economic_boost"): _ECONOMIC,
@@ -255,6 +256,12 @@ def normalize_hybrid_master_settings(
             raise HybridMasterSettingsError("duplicate_entity", f"'{rad.entity_id}' has two radiators")
         radiator_ids.add(rad.entity_id)
     _check_roles(config)
+    if config.basis_room and rooms is not None:
+        room = rooms.get(config.basis_room)
+        if room is None or room.get("is_outdoor", False):
+            raise HybridMasterSettingsError(
+                "invalid_basis_room", f"'{config.basis_room}' is not an indoor RoomMind room"
+            )
 
     normalized = serialize_hybrid_master_config(config)
     clash = hybrid_conflict_message(normalized, rooms or {})

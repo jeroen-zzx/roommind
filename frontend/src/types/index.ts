@@ -375,6 +375,8 @@ export interface HybridMasterSettings {
   season_sensor: string | null;
   compare_entity: string | null;
   master_zone_trvs: string[];
+  /** RoomMind room whose target is the master's basis (its schedule); null = the master's own setpoint. */
+  basis_room: string | null;
   demand_groups: HybridDemandGroup[];
   escalation: HybridEscalation;
   economic_boost: HybridEconomicBoost;
