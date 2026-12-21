@@ -28,6 +28,11 @@ class EscalationContext:
     gas_price_raw: float | None = None
     # Measured temperature at the master thermostat (for target_mode "measured_step").
     measured_temp: float | None = None
+    # The basis from the master's RoomMind room (its schedule, override, presence), or None when
+    # the master's own setpoint is the basis. Set, the master is also kept on it while idle.
+    scheduled_basis: float | None = None
+    # The room's away temperature, used once away is debounced (None = scheduled_basis applies).
+    scheduled_away_basis: float | None = None
 
 
 @dataclass
@@ -148,13 +153,21 @@ def _reconcile_basis(
     state: EscalationState,
     ctx: EscalationContext,
     demand_sustained: bool,
+    away_debounced: bool = False,
 ) -> float | None:
     """Track the master's own (schedule / manual) setpoint as basis.
 
     A setpoint that differs from the basis is a new basis (schedule step, manual dial), unless
     this layer wrote it: a raised setpoint read back one or several cycles later (slow cloud
     thermostats such as Tado) must not become the basis, or every step would build on the last.
+
+    With a basis room the room's target is the basis and the master's setpoint is not read.
     """
+    if ctx.scheduled_basis is not None:
+        away = ctx.scheduled_away_basis if away_debounced else None
+        state.tado_basis = away if away is not None else ctx.scheduled_basis
+        return state.tado_basis
+
     current = ctx.current_master_setpoint
     if current is not None and not _is_own_value(state, current):
         if state.tado_basis is None or abs(current - state.tado_basis) >= _SETPOINT_TOLERANCE:
@@ -246,7 +259,7 @@ def evaluate_escalation(
         and (now - state.demand_cleared_since) >= timedelta(minutes=max(0, ecfg.debounce_stop_minutes))
     )
 
-    basis = _reconcile_basis(state, ctx, demand_sustained)
+    basis = _reconcile_basis(state, ctx, demand_sustained, away_debounced)
 
     # Determine step size (0.5 -> 1.0 after 30m in frost or 90m in winter).
     step_size = ecfg.base_step
@@ -314,7 +327,8 @@ def evaluate_escalation(
             reason=reason,
             step_size=step_size,
             tado_basis=basis,
-            master_target=None,
+            # A basis from the master's room is its schedule: keep the master on it.
+            master_target=basis if ctx.scheduled_basis is not None else None,
             hold_master_zone_trvs=False,
         )
 

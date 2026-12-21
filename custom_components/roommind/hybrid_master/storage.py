@@ -25,6 +25,7 @@ def serialize_hybrid_master_config(config: HybridMasterConfig) -> dict[str, Any]
         "season_sensor": config.season_sensor,
         "compare_entity": config.compare_entity,
         "master_zone_trvs": list(config.master_zone_trvs),
+        "basis_room": config.basis_room,
         "demand_groups": [
             {
                 "name": g.name,
