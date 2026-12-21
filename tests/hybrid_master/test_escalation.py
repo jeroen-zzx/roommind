@@ -151,6 +151,32 @@ def test_stop_delay_then_return_to_basis():
     assert _run(state, 9, escalation_cfg=cfg, has_demand=False).reason == "idle"
 
 
+def test_stop_delay_never_holds_below_a_basis_that_rose():
+    """Regression (2026-12-21): a schedule step to 22 during the stop delay got 17.5 written back."""
+    cfg = EscalationConfig(debounce_start_minutes=0, debounce_stop_minutes=5, presence_home_delay_minutes=0)
+    state = EscalationState()
+    raised = _run(state, 0, escalation_cfg=cfg, current_master_setpoint=17.0)
+    assert raised.master_target == 17.5
+    remember_written_target(state, 17.5)
+
+    # Demand stops and the schedule sets the thermostat to 22 in the same minute.
+    result = _run(state, 1, escalation_cfg=cfg, has_demand=False, current_master_setpoint=22.0)
+    assert result.tado_basis == 22.0
+    assert result.reason == "return_to_basis" and result.master_target == 22.0
+    # The thermostat shows the basis: the raise is over.
+    assert not state.escalated
+
+
+def test_throttle_never_holds_below_a_basis_that_rose():
+    cfg = EscalationConfig(debounce_start_minutes=0, presence_home_delay_minutes=0, min_change_minutes=30)
+    state = EscalationState()
+    assert _run(state, 0, escalation_cfg=cfg, current_master_setpoint=17.0).master_target == 17.5
+    remember_written_target(state, 17.5)
+    # Within the minimum time between changes the basis steps up to 22 (schedule).
+    result = _run(state, 2, escalation_cfg=cfg, current_master_setpoint=22.0)
+    assert result.master_target == 22.5 and not result.throttled
+
+
 def test_return_to_basis_can_be_switched_off():
     cfg = EscalationConfig(
         debounce_start_minutes=0, debounce_stop_minutes=0, presence_home_delay_minutes=0, return_to_basis=False

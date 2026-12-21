@@ -277,6 +277,8 @@ def evaluate_escalation(
                 and previous is not None
                 and state.last_change_at is not None
                 and now - state.last_change_at < min_gap
+                # Never hold a target the basis has risen past (a schedule step up).
+                and (result.tado_basis is None or previous >= result.tado_basis - _SETPOINT_TOLERANCE)
             ):
                 # Too soon after the last change: keep the previous target for now.
                 result.master_target = previous
@@ -324,8 +326,15 @@ def evaluate_escalation(
     target_above_min = highest_target is not None and highest_target > ecfg.min_secondary_target
 
     if not demand_sustained or not home_debounced or not target_above_min or basis is None:
-        if state.escalated and not demand_cleared_debounced and ctx.has_demand is False and state.last_target:
+        if (
+            state.escalated
+            and not demand_cleared_debounced
+            and ctx.has_demand is False
+            and state.last_target
+            and (basis is None or state.last_target > basis + _SETPOINT_TOLERANCE)
+        ):
             # Demand just stopped: keep the raised target until the stop delay has passed.
+            # Only while it is above the basis: a basis that rose past it (a schedule step) wins.
             return EscalationResult(
                 active=True,
                 economic_boost_active=False,
