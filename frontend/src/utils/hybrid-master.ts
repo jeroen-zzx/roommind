@@ -16,6 +16,7 @@ export const DEFAULT_HYBRID_MASTER: HybridMasterSettings = {
   season_sensor: null,
   compare_entity: null,
   master_zone_trvs: [],
+  basis_room: null,
   demand_groups: [],
   escalation: {
     min_secondary_target: 18,
@@ -113,6 +114,7 @@ export function hybridForSave(cfg: HybridMasterSettings): HybridMasterSettings {
     outdoor_temp_sensor: ent(cfg.outdoor_temp_sensor),
     season_sensor: ent(cfg.season_sensor),
     compare_entity: ent(cfg.compare_entity),
+    basis_room: ent(cfg.basis_room),
     master_zone_trvs: cfg.master_zone_trvs.filter((t) => t),
     demand_groups: cfg.demand_groups.map((g) => ({ ...g, trvs: g.trvs.filter((t) => t) })),
     circulation: { ...cfg.circulation, trvs: cfg.circulation.trvs.filter((t) => t) },
