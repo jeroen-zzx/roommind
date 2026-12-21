@@ -325,6 +325,22 @@ in the changelog below.
 - **Radiators (optional):** per TRV of a RoomMind room the radiator type (11/21/22/33,
   convector, floor heating) and size, or the datasheet output at 75/65/20 °C
   (`radiators.py`, EN 442 with exponent 1.3/1.4/1.1). Used only by the insights.
+- **Thermostat schedule from its room (`basis_room`, optional):** the master thermostat cannot be
+  a device of a RoomMind room (one controller per device), so its schedule used to live
+  elsewhere (Scheduler, the Tado app) and Hybrid Master took the master's own setpoint as basis.
+  With *Thermostat schedule* set to the room the master heats (e.g. the living room, a room
+  without devices), that room's heating target is the basis instead: its schedule, override,
+  comfort/eco and RoomMind presence. Hybrid Master keeps the master on it while idle, raises
+  above it only for other rooms (as before, with the master-zone TRVs held on the basis), and
+  that room never asks for a raise itself. Away (Hybrid Master's presence entity, debounced)
+  uses the room's away temperature unless the room holds an override. Setting the master by
+  hand becomes an override on that room for the room's override duration (by default until the
+  next schedule block); not on the first cycle after a restart, not in dry-run, and not for a
+  value Hybrid Master itself sent in the last 15 minutes. Room targets are rounded to 0.5 °C.
+  Other schedules or automations that set the master must be switched off: their changes count
+  as a hand setting. The status sensor shows `basis_source` (`room` or `master`). Without the
+  setting nothing changes. A basis that steps above a raised target (stop delay, minimum time
+  between changes) always wins.
 
 ## 6b. Panel for every user (family view)
 
@@ -415,6 +431,14 @@ separate targets) and keep the phone question as a small automation; then the tw
 features in bold.
 
 ## 10. Changelog (fork)
+
+### 2026-12-21 – Thermostat schedule from its room (v2.2.1-hybrid.2)
+- New setting *Thermostat schedule* (`basis_room`): the master thermostat follows the schedule,
+  overrides and away temperature of its own RoomMind room; a hand setting on the thermostat
+  becomes an override on that room (section 6a). Replaces external schedules for the master.
+- Fix: during the stop delay, and while a change waited for the minimum interval, Hybrid Master
+  could write its last raised target over a basis that had just stepped higher (a schedule step
+  from 17 to 22 got 17.5 back for five minutes).
 
 ### 2026-12-20 – Upstream 2.2.1, panel for every user (v2.2.1-hybrid.1)
 - Upstream v2.2.1 merged (safe-area insets on iPhone, switches show their state at once, mold
