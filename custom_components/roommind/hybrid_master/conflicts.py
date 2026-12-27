@@ -56,3 +56,19 @@ def hybrid_conflict_message(hybrid_raw: Any, rooms: dict[str, dict[str, Any]]) -
     if not clashes:
         return None
     return f"{', '.join(clashes)} is already a device of a RoomMind room; remove it from the room first"
+
+
+def compressor_conflict_message(groups: Any, hybrid_raw: Any) -> str | None:
+    """Error when a compressor group's main device is one Hybrid Master drives.
+
+    RoomMind switches a group's main device itself and, since 2.3.0, can set its setpoint from the
+    rooms (``setpoint_source``): two controllers on one thermostat.
+    """
+    masters = {str(g["master_entity"]) for g in groups or [] if isinstance(g, dict) and g.get("master_entity")}
+    clash = sorted(masters & hybrid_written_entities(hybrid_raw))
+    if not clash:
+        return None
+    return (
+        f"{', '.join(clash)} is controlled by Hybrid Master and cannot also be the boiler or outdoor unit "
+        "of a group (Settings, Devices for several rooms); use it in only one of the two"
+    )

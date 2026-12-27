@@ -12,6 +12,8 @@ from custom_components.roommind.hybrid_master import HybridMasterConfig, HybridM
 from custom_components.roommind.hybrid_master.models import RoomDemandConfig
 from custom_components.roommind.hybrid_master.room_demand import evaluate_room_demand
 
+from ..coordinator.test_shared_devices import House, device, room
+
 T0 = datetime(2026, 12, 4, 8, 0)
 MASTER = "climate.master"
 BED_TRV = "climate.bedroom_trv"
@@ -202,3 +204,31 @@ def test_ac_that_may_only_cool_follows_the_outdoor_heating_limit():
         rooms, states, RoomDemandConfig(), climate_control_active=True, outdoor_heating_max=22.0
     )
     assert not may_heat.any_demand
+
+
+def test_a_trv_two_rooms_share_counts_its_power_once():
+    rooms = {a: {"devices": [_trv(BED_TRV)]} for a in ("bedroom", "dressing")}
+    cfg = RoomDemandConfig(min_rooms=3, min_total_power=60)
+    states = {a: _rs("heating", 40) for a in rooms}
+    res = evaluate_room_demand(rooms, states, cfg, climate_control_active=True)
+    assert res.demanding_rooms == ["bedroom", "dressing"]
+    assert res.demanding_entities == [BED_TRV]
+    assert res.total_power == 40
+    assert res.below_quorum
+
+
+def test_a_shared_trv_kept_idle_by_its_other_rooms_is_no_demand():
+    states = {"bedroom": {**_rs("heating", 60), "shared_idle_devices": [BED_TRV]}}
+    res = _eval(states)
+    assert not res.any_demand
+    assert res.covered_trvs == {BED_TRV}
+
+
+@pytest.mark.parametrize("held", [False, True])
+async def test_a_held_circulation_trv_of_two_rooms_is_left_alone(hass, mock_config_entry, held):
+    """The shared device step must not close what Hybrid Master holds open (upstream 2.3.0)."""
+    rooms = [room(a, devices=[device(HALL_TRV, "trv")]) for a in ("kitchen", "bedroom")]
+    house = House(hass, mock_config_entry, rooms, kitchen=19.0, bedroom=19.0)
+    house.coordinator._hybrid_master.held_valves = lambda: {HALL_TRV} if held else set()
+    await house.cycle()
+    assert bool(house.commands(HALL_TRV)) is not held

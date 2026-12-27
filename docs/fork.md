@@ -57,11 +57,12 @@ Upstream files the fork changes. `scripts/check_fork_hooks.py` checks each of th
 | `custom_components/roommind/const.py` | `DOMAIN = "roommind_hybrid"` | Own domain (section 3) |
 | `custom_components/roommind/manifest.json` | `domain`, `name` | Same |
 | `custom_components/roommind/__init__.py` | Card/panel URLs `f"/{DOMAIN}/…"`, `frontend_url_path=DOMAIN`, sidebar title by domain, `async_remove_panel(hass, DOMAIN)`; `await coordinator._hybrid_master.async_shutdown()` on unload | Works under any domain; upstream had `"roommind"` fixed. Unload hands circulation TRVs back and puts a raised master on its basis |
-| `custom_components/roommind/coordinator.py` | Hybrid Master imports, `self._hybrid_master = HybridMasterManager(hass)`, `async_run_cycle(settings.get("hybrid_master"), now=dt_util.now(), rooms=rooms, room_states=room_states, outdoor_heating_max=_heating_max(settings))` and `ensure_hybrid_master_sensors(self)` each cycle; `await self._hybrid_master.async_prepare(settings.get("hybrid_master"))` before the room loop (both never raise: an error skips the Hybrid Master part of the cycle, the rooms carry on); `cycling_eids \|= self._hybrid_master.held_valves() & …` in the room processing; history in `f".storage/{DOMAIN}_history"` | Runs the layer with the rooms' demand, keeps RoomMind off held circulation TRVs (state loaded before the rooms run, also right after a restart), adds its sensors once; own history folder |
-| `custom_components/roommind/websocket_api.py` | Imports; `"hybrid_master"` in `_SETTINGS_SAVE_FIELDS` and the save schema; `normalize_hybrid_master_settings(..., rooms=..., is_own=lambda eid: _is_roommind_entity(hass, eid))` in `websocket_save_settings`; `room_conflict_message(...)` in `websocket_save_room`; `async_register_hybrid_master_commands(hass)` | Saves the settings page, status and insights commands, one controller per device; RoomMind's own entities recognised by the entity registry, not by name |
+| `custom_components/roommind/coordinator.py` | Hybrid Master imports, `self._hybrid_master = HybridMasterManager(hass)`, `async_run_cycle(settings.get("hybrid_master"), now=dt_util.now(), rooms=rooms, room_states=room_states, outdoor_heating_max=_heating_max(settings))` and `ensure_hybrid_master_sensors(self)` each cycle; `await self._hybrid_master.async_prepare(settings.get("hybrid_master"))` before the room loop (both never raise: an error skips the Hybrid Master part of the cycle, the rooms carry on); `cycling_eids \|= self._hybrid_master.held_valves() & …` in the room processing and `or eid in self._hybrid_master.held_valves()` in `_async_control_shared_devices`; history in `f".storage/{DOMAIN}_history"` | Runs the layer with the rooms' demand, keeps RoomMind off held circulation TRVs (state loaded before the rooms run, also right after a restart), adds its sensors once; own history folder |
+| `custom_components/roommind/websocket_api.py` | Imports; `"hybrid_master"` in `_SETTINGS_SAVE_FIELDS` and the save schema; `normalize_hybrid_master_settings(..., rooms=..., is_own=lambda eid: _is_roommind_entity(hass, eid))` in `websocket_save_settings`; `room_conflict_message(...)` in `_room_config_error` (room save and the shared device commands); `compressor_conflict_message(...)` just before `websocket_save_settings` stores; `async_register_hybrid_master_commands(hass)` | Saves the settings page, status and insights commands, one controller per device; RoomMind's own entities recognised by the entity registry, not by name |
 | `frontend/src/roommind-panel.ts` | Tab links, `_navigate`, `_navigateBack` use `panelUrl()` | Works under any domain |
 | `frontend/src/components/rs-settings.ts` | Category links via `panelUrl()`; import, `hybrid_master` entry in `SETTINGS`, `_hybridMaster` state, render case (with `.rooms`), summary case, `setHybridSettings(...)` in `_adopt` | Same; settings page wiring; room pages see changes |
 | `frontend/src/components/rs-device-section.ts` | `loadHybridWritten()` in `connectedCallback`; Hybrid Master devices left out of suggestions and picker; note `hybrid.room_devices_note` | One controller per device |
+| `frontend/src/components/shared-device/rs-shared-device-create.ts`, `settings/rs-settings-compressor.ts`, `roommind-panel.ts` (`_onSharedDevice`) | Hybrid Master devices left out of the choice of a shared device and of a group's main device; list loaded before the dialog opens | One controller per device |
 | `frontend/src/components/dashboard/rs-room-card.ts`, `rs-presence-section.ts`, `settings/rs-settings-learning.ts`, `settings/rs-settings-notifications.ts` | Links via `panelUrl()` | Works under any domain |
 | `frontend/src/card/roommind-room-card.ts` | Room link via `panelBaseFromHass(this.hass)` | The dashboard card finds the panel's path in `hass.panels` |
 | `frontend/src/components/rs-analytics.ts` | Import and `<rs-analytics-hybrid>` below the room charts | Hybrid Master card in Analytics |
@@ -70,9 +71,9 @@ Upstream files the fork changes. `scripts/check_fork_hooks.py` checks each of th
 | `frontend/src/types/index.ts` | `HybridMaster*` types, `GlobalSettings.hybrid_master` | Types |
 | `frontend/src/utils/localize.ts` | `nl` import and registration | Dutch texts |
 | `frontend/src/locales/en.json` | Added `hybrid.*` keys | English texts |
-| `__init__.py`, `roommind-panel.ts`, `rs-room-detail.ts`, `room-detail/rs-room-hero.ts`, `rs-schedule-settings.ts`, `schedule/rs-schedule-editor.ts`, `dashboard/rs-room-card.ts`, `analytics/rs-analytics-toolbar.ts`, `utils/schedule-api.ts`, `card/roommind-room-card.ts`, `tests/test_panel_registration.py` | Panel `require_admin=False`; family view through `utils/family.ts` (section 6b) | Household members without admin rights use the panel; upstream made it admin-only on 2026-11-16 |
+| `__init__.py`, `roommind-panel.ts`, `rs-room-detail.ts`, `room-detail/rs-room-hero.ts`, `rs-schedule-settings.ts`, `schedule/rs-schedule-editor.ts`, `dashboard/rs-room-card.ts`, `dashboard/rs-dashboard.ts`, `analytics/rs-analytics-toolbar.ts`, `utils/schedule-api.ts`, `card/roommind-room-card.ts`, `tests/test_panel_registration.py` | Panel `require_admin=False`; family view through `utils/family.ts` (section 6b) | Household members without admin rights use the panel; upstream made it admin-only on 2026-11-16 |
 | `tests/conftest.py` | `from . import _fork_domain` as first import | Upstream tests run as `roommind` (section 3) |
-| `tests/test_websocket_api.py` | Registered command count 13 → 15 (Hybrid Master status and insights); two `hybrid_master` save tests | Tests |
+| `tests/test_websocket_api.py` | Registered command count 15 → 17 (Hybrid Master status and insights); `hybrid_master` save tests | Tests |
 
 Several of these (the fixed `"roommind"` in `__init__.py`, the history path, the frontend
 links) are generic improvements. Offering them upstream as a pull request would remove them
@@ -342,6 +343,18 @@ in the changelog below.
   setting nothing changes. A basis that steps above a raised target (stop delay, minimum time
   between changes) always wins.
 
+### Beside upstream's "Setpoint from the rooms" (2.3.0)
+
+Upstream 2.3.0 can also raise a room thermostat for other rooms: a group's main device with
+`setpoint_source: "rooms"` (`managers/master_setpoint.py`). It works from what the rooms are
+short of, up to the thermostat's own limits. It knows nothing of the heat pump, the boiler,
+circulation, the master zone's own radiators or a write limit. Use one of the two per
+thermostat: with Hybrid Master enabled, its master thermostat and master-zone TRVs cannot be a
+group's main device. Settings refuses the second one in either order and the pickers leave the
+devices out. Demand-group TRVs may still be members of a group with another main device, or
+serve several rooms; a TRV that rooms share counts its heating power once, and not at all for
+a room its other rooms keep it idle for.
+
 ## 6b. Panel for every user (family view)
 
 Upstream made the panel admin-only (2026-11-16): it edits the whole setup, so other users
@@ -356,7 +369,7 @@ what to offer, so a non-admin never gets a control the backend refuses:
 - **Admin only:** the Settings tab (and its links), room order and hiding, setting a room up,
   renaming, outdoor flag, removing a room, devices, sensors, presence, covers, heat source,
   schedule assignment, price shift, manual-override duration, the pre-heat and follow-device
-  switches, away targets, diagnostics. Clicking one of those parts shows "Only administrators
+  switches, away targets, devices for several rooms, diagnostics. Clicking one of those parts shows "Only administrators
   can change this".
 - Schedules are read through `schedule.get_schedule`; `schedule/list` is admin only.
 
@@ -431,6 +444,16 @@ separate targets) and keep the phone question as a small automation; then the tw
 features in bold.
 
 ## 10. Changelog (fork)
+
+### 2026-12-27 – Upstream 2.3.0 (v2.3.0-hybrid.1)
+- Upstream v2.3.0 merged: devices for several rooms, dampers, a room thermostat's setpoint from
+  the rooms, "cooling only" for ACs, clearer texts, many fixes. Ten conflicts, all with both
+  sides kept.
+- One controller per device now covers a group's main device (section 6a) and the new commands
+  for devices of several rooms.
+- A TRV that several rooms share and circulation holds open is left alone by the new shared
+  device step; its heating power counts once towards the room quorum.
+- Family view: setting up devices for several rooms is for administrators.
 
 ### 2026-12-21 – Thermostat schedule from its room (v2.2.1-hybrid.2)
 - New setting *Thermostat schedule* (`basis_room`): the master thermostat follows the schedule,

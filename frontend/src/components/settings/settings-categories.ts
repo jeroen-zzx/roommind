@@ -70,13 +70,13 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     ],
   },
   {
-    label: "settings.group.control",
+    label: "settings.group.house",
     categories: [
       {
-        id: "control",
-        icon: "mdi:tune-variant",
-        title: "settings.control_title",
-        intro: "settings.intro.control",
+        id: "compressor",
+        icon: "mdi:home-group",
+        title: "compressor.title",
+        intro: "settings.intro.compressor",
       },
       {
         id: "sensors",
@@ -90,6 +90,17 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         title: "settings.price_title",
         intro: "settings.intro.price",
       },
+    ],
+  },
+  {
+    label: "settings.group.control",
+    categories: [
+      {
+        id: "control",
+        icon: "mdi:tune-variant",
+        title: "settings.control_title",
+        intro: "settings.intro.control",
+      },
       {
         id: "learning",
         icon: "mdi:brain",
@@ -102,12 +113,6 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         icon: "mdi:heat-pump",
         title: "settings.hybrid_title",
         intro: "settings.intro.hybrid",
-      },
-      {
-        id: "compressor",
-        icon: "mdi:heat-pump-outline",
-        title: "compressor.title",
-        intro: "settings.intro.compressor",
       },
     ],
   },
