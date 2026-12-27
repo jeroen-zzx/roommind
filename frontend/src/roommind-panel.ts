@@ -37,6 +37,7 @@ import type { RsScheduleEditor } from "./components/schedule/rs-schedule-editor"
 import "./components/shared/rs-icon-button";
 import { panelUrl } from "./utils/panel-path";
 import { canManage, showAdminOnly } from "./utils/family";
+import { loadHybridWritten } from "./utils/hybrid-master";
 import { hasOpenDialog } from "./components/shared/rs-edit-dialog";
 
 type TabId = "areas" | "analytics" | "schedules" | "settings";
@@ -534,12 +535,18 @@ export class RoomMindPanel extends LitElement {
 
   /** Settings, a room or the dashboard ask for the one place devices of several rooms have. */
   private _onSharedDevice = (e: Event) => {
+    // Fork extension: setting devices up is for administrators
+    if (!canManage(this.hass)) {
+      showAdminOnly(this, this.hass);
+      return;
+    }
     const { entityId = "", areaId = "" } =
       (e as CustomEvent<{ entityId?: string; areaId?: string } | undefined>).detail ?? {};
     const dialogs = this.renderRoot.querySelector<RsSharedDevices>("rs-shared-devices");
     if (e.type === "open-shared-device") dialogs?.edit(entityId, areaId);
     else if (e.type === "join-shared-device") void dialogs?.join(entityId, areaId);
-    else dialogs?.create(entityId, areaId);
+    // Fork extension: first which devices Hybrid Master drives, they are left out of the choice
+    else void loadHybridWritten(this.hass).then(() => dialogs?.create(entityId, areaId));
   };
 
   private _renderTab() {

@@ -3,6 +3,7 @@ import { customElement, property } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
 import type { HomeAssistant, PriceStatus, SharedDevice } from "../../types";
 import { floorGroups, type AreaInfo, type FloorOrder } from "../../utils/dashboard";
+import { canManage } from "../../utils/family";
 import { hasDevices } from "../../utils/room-state";
 import { localize, type TranslationKey } from "../../utils/localize";
 import { sharedDeviceShort } from "../../utils/shared-device";
@@ -197,6 +198,7 @@ export class RsDashboard extends LitElement {
 
   /** Nothing set up yet: the two ways a house is heated start in different places. */
   private _renderStart(visible: AreaInfo[]) {
+    if (!canManage(this.hass)) return nothing; // fork extension
     if (visible.length < 2 || this.infos.some((i) => hasDevices(i.config))) return nothing;
     const l = this.hass.language;
     return html`<rs-list-card class="start" .heading=${localize("panel.start.title", l)}>

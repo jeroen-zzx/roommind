@@ -29,7 +29,8 @@ async function kitchenPage(answer: (msg: Message) => unknown = () => ({})) {
     config: { unit_system: { temperature: "°C" } },
     locale: {},
     callWS: async (msg: Message) => {
-      sent.push(structuredClone(msg));
+      // Fork: the device list also asks which devices Hybrid Master drives
+      if (msg.type !== "roommind/settings/get") sent.push(structuredClone(msg));
       return answer(msg);
     },
   } as unknown as HomeAssistant;

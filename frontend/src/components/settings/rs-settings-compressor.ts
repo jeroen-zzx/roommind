@@ -15,6 +15,7 @@ import type {
 } from "../../types";
 import { localize, type TranslationKey } from "../../utils/localize";
 import { getSelectValue } from "../../utils/events";
+import { hybridWrittenEntities } from "../../utils/hybrid-master";
 import { roomNameOf } from "../../utils/schedule-usage";
 import {
   controlsClimate,
@@ -671,6 +672,7 @@ export class RsSettingsCompressor extends RsSettingsBase {
 
   private _masterFilter = (entity: { entity_id: string }): boolean => {
     const id = entity.entity_id;
+    if (hybridWrittenEntities().has(id)) return false; // fork extension: one controller per device
     if (isOwnEntity(id, this.hass)) return false;
     for (const g of this.compressorGroups) {
       if (g.members.includes(id)) return false;

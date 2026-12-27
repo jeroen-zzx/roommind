@@ -15,6 +15,7 @@ import {
   newRoomText,
   otherRoomsOf,
 } from "../../utils/shared-device";
+import { hybridWrittenEntities } from "../../utils/hybrid-master";
 import { roomNameOf } from "../../utils/schedule-usage";
 import { formStyles } from "../../styles/form-styles";
 import { inputStyles } from "../../styles/input-styles";
@@ -215,7 +216,12 @@ export class RsSharedDeviceCreate extends LitElement {
     const rooms = Object.values(this.rooms).filter((r) =>
       r.devices?.some((d) => d.entity_id === id),
     );
-    return id.startsWith("climate.") && !isOwnEntity(id, this.hass) && rooms.length < 2;
+    return (
+      id.startsWith("climate.") &&
+      !isOwnEntity(id, this.hass) &&
+      !hybridWrittenEntities().has(id) && // fork extension: one controller per device
+      rooms.length < 2
+    );
   };
 
   /** A device that cools does it with air; a device a room has already keeps its settings. */

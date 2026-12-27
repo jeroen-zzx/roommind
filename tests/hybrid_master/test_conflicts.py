@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from custom_components.roommind.hybrid_master.conflicts import (
+    compressor_conflict_message,
     hybrid_conflict_message,
     hybrid_written_entities,
     room_conflict_message,
@@ -62,3 +63,13 @@ def test_circulation_trvs_may_be_room_devices():
     raw = {**HYBRID, "circulation": {"trvs": ["climate.hall_trv"]}}
     assert "climate.hall_trv" not in hybrid_written_entities(raw)
     assert room_conflict_message({"devices": [{"entity_id": "climate.hall_trv", "type": "trv"}]}, raw) is None
+
+
+def test_group_main_device_may_not_be_a_hybrid_written_device():
+    """RoomMind drives a group's main device itself, since 2.3.0 also from what the rooms need."""
+    groups = [{"id": "g", "members": [ROOM_TRV], "master_entity": MASTER, "setpoint_source": "rooms"}]
+    assert MASTER in (compressor_conflict_message(groups, HYBRID) or "")
+    assert compressor_conflict_message(groups, {**HYBRID, "enabled": False}) is None
+    assert compressor_conflict_message([{**groups[0], "master_entity": "switch.boiler"}], HYBRID) is None
+    assert compressor_conflict_message([{"id": "g", "members": [ROOM_TRV]}], HYBRID) is None
+    assert compressor_conflict_message(None, HYBRID) is None

@@ -55,7 +55,7 @@ from .const import (
     is_override_suppressed,
 )
 from .control.direct_valve import async_release_valve
-from .hybrid_master.conflicts import room_conflict_message
+from .hybrid_master.conflicts import compressor_conflict_message, room_conflict_message
 from .hybrid_master.schema import HybridMasterSettingsError, normalize_hybrid_master_settings
 from .hybrid_master.websocket import async_register_hybrid_master_commands
 from .services.analytics_service import (
@@ -1410,6 +1410,13 @@ async def websocket_save_settings(
             {k: v for k, v in g.items() if k not in MASTER_OPTION_DEFAULTS or v != MASTER_OPTION_DEFAULTS[k]}
             for g in groups
         ]
+
+    # Fork extension: one controller per device, also for a group's main device
+    if "hybrid_master" in changes or "compressor_groups" in changes:
+        merged = {**store.get_settings(), **changes}
+        if clash := compressor_conflict_message(merged.get("compressor_groups"), merged.get("hybrid_master")):
+            connection.send_error(msg["id"], "hybrid_master_entity", clash)
+            return
 
     settings = await store.async_save_settings(changes)
     connection.send_result(msg["id"], {"settings": settings})

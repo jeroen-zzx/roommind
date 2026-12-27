@@ -1331,7 +1331,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 for a in areas
                 if a not in room_states and (room := store.get_room(a)) is not None
             }
-            cycling = self._valve_manager.is_entity_cycling(eid)
+            # fork extension: a TRV several rooms share may be held open for circulation
+            cycling = self._valve_manager.is_entity_cycling(eid) or eid in self._hybrid_master.held_valves()
             group = self._compressor_manager.get_groups().get(self._fed_masters.get(eid, ""))
             fed, wake = None, None
             turned: dict[str, str] = {}

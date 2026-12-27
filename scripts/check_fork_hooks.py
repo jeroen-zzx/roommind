@@ -91,6 +91,11 @@ HOOKS: tuple[Hook, ...] = (
         "held circulation TRVs left out of room control",
     ),
     Hook(
+        "custom_components/roommind/coordinator.py",
+        "is_entity_cycling(eid) or eid in self._hybrid_master.held_valves()",
+        "held circulation TRVs left out of shared device control",
+    ),
+    Hook(
         "custom_components/roommind/websocket_api.py",
         'vol.Optional("hybrid_master"): dict',
         "settings/save accepts hybrid_master",
@@ -107,13 +112,18 @@ HOOKS: tuple[Hook, ...] = (
     ),
     Hook(
         "custom_components/roommind/websocket_api.py",
-        'room_conflict_message(config, store.get_settings().get("hybrid_master"))',
+        'room_conflict_message(config, hass.data[DOMAIN]["store"].get_settings().get("hybrid_master"))',
         "room save refuses Hybrid Master devices",
     ),
     Hook(
         "custom_components/roommind/websocket_api.py",
         "rooms=store.get_rooms()",
         "Hybrid Master save refuses room devices",
+    ),
+    Hook(
+        "custom_components/roommind/websocket_api.py",
+        'compressor_conflict_message(merged.get("compressor_groups"), merged.get("hybrid_master"))',
+        "a group's main device cannot be a Hybrid Master device",
     ),
     # --- frontend hooks ---------------------------------------------------------------------
     Hook("frontend/src/components/settings/settings-categories.ts", 'id: "hybrid"', "settings category"),
@@ -131,6 +141,17 @@ HOOKS: tuple[Hook, ...] = (
         "room devices: not offered",
     ),
     Hook("frontend/src/components/rs-device-section.ts", '"hybrid.room_devices_note"', "room devices: note"),
+    Hook(
+        "frontend/src/components/settings/rs-settings-compressor.ts",
+        "if (hybridWrittenEntities().has(id)) return false;",
+        "group main device: Hybrid Master devices not offered",
+    ),
+    Hook(
+        "frontend/src/components/shared-device/rs-shared-device-create.ts",
+        "!hybridWrittenEntities().has(id)",
+        "shared devices: Hybrid Master devices not offered",
+    ),
+    Hook("frontend/src/roommind-panel.ts", "void loadHybridWritten(this.hass).then(", "shared devices: load"),
     Hook("frontend/src/components/rs-analytics.ts", "<rs-analytics-hybrid", "Analytics card"),
     Hook("frontend/src/types/index.ts", "hybrid_master?: Partial<HybridMasterSettings>;", "settings type"),
     Hook("frontend/src/utils/localize.ts", 'import nl from "../locales/nl.json";', "Dutch texts"),
@@ -140,6 +161,8 @@ HOOKS: tuple[Hook, ...] = (
     Hook("tests/test_panel_registration.py", 'kwargs["require_admin"] is False', "panel test follows the fork"),
     Hook("frontend/src/roommind-panel.ts", "delete (tabLabels as Partial", "settings tab for admins"),
     Hook("frontend/src/roommind-panel.ts", "if (!canManage(this.hass)) return;", "room order for admins"),
+    Hook("frontend/src/roommind-panel.ts", "showAdminOnly(this, this.hass);", "shared devices for admins"),
+    Hook("frontend/src/components/dashboard/rs-dashboard.ts", "if (!canManage(this.hass)) return nothing;", "set-up"),
     Hook("frontend/src/components/rs-room-detail.ts", "if (!this._mayEdit(part)) return;", "room dialogs limited"),
     Hook("frontend/src/components/rs-room-detail.ts", "if (!this._mayEdit(section)) return;", "room dialogs limited"),
     Hook("frontend/src/components/rs-room-detail.ts", ".renameable=${canManage(this.hass)}", "rename for admins"),
@@ -196,6 +219,7 @@ FORK_FILES: tuple[str, ...] = (
     "tests/_fork_domain.py",
     "frontend/src/utils/family.ts",
     "frontend/src/utils/family.test.ts",
+    "frontend/src/shared-device-family.test.ts",
     "docs/fork.md",
 )
 

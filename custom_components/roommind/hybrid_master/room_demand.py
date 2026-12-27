@@ -90,6 +90,7 @@ def evaluate_room_demand(
         return result
     excluded_rooms = set(cfg.exclude_rooms)
     targets: list[float] = []
+    counted: set[str] = set()
     for area_id, room in sorted(rooms.items()):
         if area_id in excluded_rooms or room.get("is_outdoor", False):
             continue
@@ -104,13 +105,20 @@ def evaluate_room_demand(
         power = int(_number(state.get("heating_power")) or 0)
         result.room_power[area_id] = power
         commanded = state.get("commanded_mode", state.get("mode"))
-        heats_with_trvs = commanded == MODE_HEATING and room_contributes_to_group(
-            devices, set(trvs), _heating_sources(room, state, outdoor_heating_max)
+        # A TRV several rooms share stays idle for a room its other rooms keep it from (upstream 2.3.0)
+        running = set(trvs) - set(state.get("shared_idle_devices") or ())
+        heats_with_trvs = (
+            commanded == MODE_HEATING
+            and bool(running)
+            and room_contributes_to_group(devices, running, _heating_sources(room, state, outdoor_heating_max))
         )
         if heats_with_trvs and power >= cfg.min_power:
-            result.total_power += power
+            # Rooms that share all their TRVs show the same power: it counts once
+            if not running <= counted:
+                result.total_power += power
             result.demanding_rooms.append(area_id)
-            result.demanding_entities.extend(trvs)
+            result.demanding_entities.extend(t for t in trvs if t in running and t not in counted)
+            counted |= running
             target = _number(state.get("heat_target"))
             if target is None:
                 target = _number(state.get("target_temp"))

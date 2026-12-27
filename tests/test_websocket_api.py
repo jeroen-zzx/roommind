@@ -4720,6 +4720,27 @@ async def test_save_room_rejects_a_hybrid_master_device(ws_hass, store, connecti
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["hybrid_master", "compressor_groups"])
+async def test_save_settings_one_controller_for_the_main_thermostat(ws_hass, store, connection, first):
+    """Fork extension: whichever comes second is refused, Hybrid Master or the group's main device."""
+    await store.async_load()
+    parts = {
+        "hybrid_master": {"enabled": True, "master_thermostat": "climate.master"},
+        "compressor_groups": [
+            {"id": "g1", "name": "G", "members": ["climate.trv1"], "master_entity": "climate.master"}
+        ],
+    }
+    second = next(k for k in parts if k != first)
+    await store.async_save_settings({first: parts[first]})
+    before = store.get_settings().get(second)
+    msg = websocket_save_settings._ws_schema({"id": 43, "type": "roommind/settings/save", second: parts[second]})
+    await _save_settings(ws_hass, connection, msg)
+    connection.send_error.assert_called_once()
+    assert connection.send_error.call_args[0][1] == "hybrid_master_entity"
+    assert store.get_settings().get(second) == before
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("platform", "master", "error"),
     [
