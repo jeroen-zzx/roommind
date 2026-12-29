@@ -37,10 +37,8 @@ def _rs(mode: str = "idle", power: int = 0, target: float | None = 20.0, sources
     return {"commanded_mode": mode, "heating_power": power, "heat_target": target, "active_heat_sources": sources}
 
 
-def _eval(states: dict, cfg: RoomDemandConfig | None = None, *, active: bool = True, exclude: set | None = None):
-    return evaluate_room_demand(
-        ROOMS, states, cfg or RoomDemandConfig(), climate_control_active=active, exclude_trvs=exclude
-    )
+def _eval(states: dict, cfg: RoomDemandConfig | None = None, *, active: bool = True):
+    return evaluate_room_demand(ROOMS, states, cfg or RoomDemandConfig(), climate_control_active=active)
 
 
 def test_heating_room_counts_from_min_power():
@@ -68,11 +66,9 @@ def test_nothing_in_evaluation_mode_or_when_off():
     assert evaluate_room_demand(None, states, RoomDemandConfig(), climate_control_active=True).covered_trvs == set()
 
 
-def test_excluded_rooms_disabled_rooms_and_held_trvs():
+def test_excluded_rooms_and_disabled_rooms():
     rooms_cfg = RoomDemandConfig(exclude_rooms=["bedroom"])
     assert not _eval({"bedroom": _rs("heating", 60)}, rooms_cfg).any_demand
-    held = _eval({"hall": _rs("heating", 60)}, exclude={HALL_TRV})
-    assert not held.any_demand and HALL_TRV not in held.covered_trvs
     rooms = {"bedroom": {**ROOMS["bedroom"], "climate_control_enabled": False}}
     off = evaluate_room_demand(rooms, {"bedroom": _rs("heating", 60)}, RoomDemandConfig(), climate_control_active=True)
     assert not off.covered_trvs

@@ -67,6 +67,7 @@ export const DEFAULT_HYBRID_MASTER: HybridMasterSettings = {
     min_total_power: 0,
   },
   radiators: [],
+  trv_sensors: [],
 };
 
 /** Stored (possibly partial or missing) settings merged over the defaults. */
@@ -93,6 +94,7 @@ export function withHybridDefaults(raw: unknown): HybridMasterSettings {
       exclude_rooms: [...(r.room_demand?.exclude_rooms ?? [])],
     },
     radiators: (r.radiators ?? []).map((rad) => ({ ...rad })),
+    trv_sensors: (r.trv_sensors ?? []).map((t) => ({ ...t })),
   };
 }
 
@@ -102,6 +104,34 @@ export function usedHybridEntities(cfg: HybridMasterSettings): Set<string> {
   if (cfg.master_thermostat) used.add(cfg.master_thermostat);
   for (const g of cfg.demand_groups) for (const t of g.trvs) used.add(t);
   return used;
+}
+
+/** The TRVs whose temperature sensor can be chosen, each once: master zone first, then the rooms. */
+export function sensorChoiceTrvs(
+  cfg: HybridMasterSettings,
+  rooms: Record<string, RoomConfig>,
+): { entityId: string; areaId: string | null }[] {
+  const found = new Map<string, string | null>();
+  for (const id of cfg.master_zone_trvs) if (id) found.set(id, null);
+  for (const [areaId, room] of Object.entries(rooms ?? {})) {
+    for (const d of room.devices ?? []) {
+      if (d.type === "trv" && d.entity_id && !found.has(d.entity_id))
+        found.set(d.entity_id, areaId);
+    }
+  }
+  // A choice whose TRV left its room stays visible, so it can be undone
+  for (const t of cfg.trv_sensors) if (!found.has(t.entity_id)) found.set(t.entity_id, null);
+  return [...found].map(([entityId, areaId]) => ({ entityId, areaId }));
+}
+
+/** `trv_sensors` with the choice for one TRV replaced; null = its own sensor (not stored). */
+export function withTrvSensor(
+  list: HybridMasterSettings["trv_sensors"],
+  entityId: string,
+  sensor: string | null,
+): HybridMasterSettings["trv_sensors"] {
+  const others = list.filter((t) => t.entity_id !== entityId);
+  return sensor ? [...others, { entity_id: entityId, sensor }] : others;
 }
 
 /** What goes to the backend: no empty entries, empty pickers as null. */
@@ -118,6 +148,7 @@ export function hybridForSave(cfg: HybridMasterSettings): HybridMasterSettings {
     master_zone_trvs: cfg.master_zone_trvs.filter((t) => t),
     demand_groups: cfg.demand_groups.map((g) => ({ ...g, trvs: g.trvs.filter((t) => t) })),
     circulation: { ...cfg.circulation, trvs: cfg.circulation.trvs.filter((t) => t) },
+    trv_sensors: cfg.trv_sensors.filter((t) => t.entity_id && t.sensor),
     economic_boost: {
       ...cfg.economic_boost,
       cop_sensor: ent(cfg.economic_boost.cop_sensor),

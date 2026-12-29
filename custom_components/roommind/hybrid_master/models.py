@@ -7,6 +7,9 @@ from typing import Any, Literal
 
 from .radiators import RadiatorConfig
 
+# ``TrvSensorConfig.sensor``: the temperature sensor of the TRV's room.
+SENSOR_ROOM = "room"
+
 SystemMode = Literal["hybrid_heat_pump", "heat_pump_only", "boiler_only"]
 HeatSourceDriver = Literal["generic", "quatt_cic", "openquatt"]
 GasPriceUnit = Literal["eur_per_m3", "eur_per_kwh"]
@@ -123,6 +126,21 @@ class RoomDemandConfig:
 
 
 @dataclass
+class TrvSensorConfig:
+    """A TRV that regulates on another temperature than its own sensor (trv_sensor.py)."""
+
+    entity_id: str
+    # ``SENSOR_ROOM`` or the entity id of a sensor.
+    sensor: str = SENSOR_ROOM
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> TrvSensorConfig | None:
+        if not isinstance(raw, dict) or not raw.get("entity_id") or not raw.get("sensor"):
+            return None
+        return cls(entity_id=str(raw["entity_id"]), sensor=str(raw["sensor"]))
+
+
+@dataclass
 class HybridMasterConfig:
     """Top-level configuration for the Hybrid Master layer."""
 
@@ -148,6 +166,8 @@ class HybridMasterConfig:
     room_demand: RoomDemandConfig = field(default_factory=RoomDemandConfig)
     # Radiator per TRV, optional (radiators.py): for the energy-saving insights only.
     radiators: list[RadiatorConfig] = field(default_factory=list)
+    # TRVs that regulate on a room sensor instead of their own; not listed = own sensor.
+    trv_sensors: list[TrvSensorConfig] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any] | None) -> HybridMasterConfig:
@@ -242,6 +262,7 @@ class HybridMasterConfig:
             circulation=circulation,
             room_demand=room_demand,
             radiators=[r for r in map(RadiatorConfig.from_dict, raw.get("radiators") or []) if r is not None],
+            trv_sensors=[t for t in map(TrvSensorConfig.from_dict, raw.get("trv_sensors") or []) if t is not None],
         )
 
 

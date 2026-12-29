@@ -20,6 +20,7 @@ from typing import Any
 from homeassistant.util import dt as dt_util
 
 from ..const import MAX_TARGET_TEMP, MIN_TARGET_TEMP, TargetTemps
+from .price_schedule import SCHEDULE_ATTRIBUTE, schedule_rows
 
 LEVEL_CHEAP = "cheap"
 LEVEL_NORMAL = "normal"
@@ -114,8 +115,9 @@ def _first(item: Mapping[str, Any], keys: Iterable[str]) -> Any:
 def parse_price_forecast(attributes: Mapping[str, Any]) -> list[PriceSlot]:
     """Price intervals from an entity's attributes, sorted, in any of the common shapes."""
     raw: list[tuple[float, float | None, float]] = []
-    for name in FORECAST_ATTRIBUTES:
-        items = attributes.get(name)
+    # Fork extension: a day schedule (ENTSO-E "Energy price schedule") counts as one more list
+    for name in (*FORECAST_ATTRIBUTES, SCHEDULE_ATTRIBUTE):
+        items = schedule_rows(attributes) if name == SCHEDULE_ATTRIBUTE else attributes.get(name)
         if not isinstance(items, list):
             continue
         for item in items:

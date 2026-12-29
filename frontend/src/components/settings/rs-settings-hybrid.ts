@@ -17,6 +17,7 @@ import type {
   HybridMasterStatus,
   HybridRadiator,
   HybridRadiatorType,
+  HybridTrvSensorStatus,
   RoomConfig,
 } from "../../types";
 import { localize, type TranslationKey } from "../../utils/localize";
@@ -24,7 +25,9 @@ import { formatTempLocale, tempUnit } from "../../utils/temperature";
 import {
   climateInSameArea,
   roomDeviceEntities,
+  sensorChoiceTrvs,
   usedHybridEntities,
+  withTrvSensor,
 } from "../../utils/hybrid-master";
 import { numberRow } from "../shared/number-row";
 import { getSelectValue } from "../../utils/events";
@@ -49,6 +52,22 @@ type NumericEscalationKey = Exclude<keyof HybridEscalation, "target_mode" | "ret
 /** "Unknown / not entered" in the radiator type list; never stored. */
 const UNKNOWN_TYPE = "unknown";
 
+/** Choices for a TRV's temperature sensor; "own" and "other" are never stored. */
+const OWN_SENSOR = "own";
+const ROOM_SENSOR = "room";
+const OTHER_SENSOR = "other";
+const TRV_SENSOR_STATES: Record<string, TranslationKey> = {
+  active: "hybrid.trv_sensors.state_active",
+  switching: "hybrid.trv_sensors.state_switching",
+  waiting: "hybrid.trv_sensors.state_waiting",
+  no_reading: "hybrid.trv_sensors.state_no_reading",
+  no_source: "hybrid.trv_sensors.state_no_source",
+  own_sensor: "hybrid.trv_sensors.state_own_sensor",
+  unsupported: "hybrid.trv_sensors.state_unsupported",
+  unavailable: "hybrid.trv_sensors.state_unavailable",
+  off: "hybrid.trv_sensors.state_off",
+};
+
 @customElement("rs-settings-hybrid")
 export class RsSettingsHybrid extends RsSettingsBase {
   @property({ attribute: false }) public hass!: HomeAssistant;
@@ -57,6 +76,8 @@ export class RsSettingsHybrid extends RsSettingsBase {
   @property({ attribute: false }) public rooms: Record<string, RoomConfig> = {};
   @state() private _status: HybridMasterStatus | null = null;
   @state() private _statusError = false;
+  /** TRVs set to "another sensor" whose sensor is not picked yet. */
+  @state() private _pickingSensor: ReadonlySet<string> = new Set();
 
   private _statusTimer?: ReturnType<typeof setInterval>;
 
@@ -176,7 +197,7 @@ export class RsSettingsHybrid extends RsSettingsBase {
       ${this._renderGroups(l)} ${this._renderSensors(l)} ${this._renderEscalation(l)}
       ${cfg.system_mode !== "boiler_only" ? this._renderCirculation(l) : nothing}
       ${cfg.system_mode === "hybrid_heat_pump" ? this._renderEconomic(l) : nothing}
-      ${this._renderRadiators(l)} ${this._renderAnalytics(l)}
+      ${this._renderTrvSensors(l)} ${this._renderRadiators(l)} ${this._renderAnalytics(l)}
     `;
   }
 
@@ -207,6 +228,7 @@ export class RsSettingsHybrid extends RsSettingsBase {
     const belowQuorum = Boolean(d.metadata?.rooms_below_quorum);
     const notAccepting = (d.metadata?.not_accepting as string[] | undefined) ?? [];
     const notHeating = d.metadata?.circulation_heating === false;
+    const missing = (d.metadata?.missing_entities as string[] | undefined) ?? [];
     return html`<div class="status" role="status">
       <div class="status-head">
         <strong>${localize(d.active ? "hybrid.status_active" : "hybrid.status_idle", l)}</strong>
@@ -249,6 +271,13 @@ export class RsSettingsHybrid extends RsSettingsBase {
               ${localize("hybrid.status_other_controller", l, {
                 names: foreign.map((e) => this._name(e)).join(", "),
               })}
+            </p>`
+          : nothing
+      }
+      ${
+        missing.length
+          ? html`<p class="warn">
+              ${localize("hybrid.status_missing", l, { names: missing.join(", ") })}
             </p>`
           : nothing
       }
@@ -869,6 +898,115 @@ export class RsSettingsHybrid extends RsSettingsBase {
       </h3>
       <p class="note">${localize("hybrid.radiators.intro", l)}</p>
       ${rows.length ? rows : html`<p class="note">${localize("hybrid.room_demand.no_rooms", l)}</p>`}
+    </div>`;
+  }
+
+  // ---- temperature sensor per TRV (trv_sensor.py) ------------------------------------------
+
+  private _setTrvSensor(entityId: string, sensor: string | null) {
+    this._update({ trv_sensors: withTrvSensor(this.hybridMaster.trv_sensors, entityId, sensor) });
+  }
+
+  private _setPicking(entityId: string, on: boolean) {
+    const next = new Set(this._pickingSensor);
+    if (on) next.add(entityId);
+    else next.delete(entityId);
+    this._pickingSensor = next;
+  }
+
+  private _renderTrvSensorRow(entityId: string, areaId: string | null, l: string) {
+    const stored = this.hybridMaster.trv_sensors.find((t) => t.entity_id === entityId)?.sensor;
+    const other = stored && stored !== ROOM_SENSOR ? stored : "";
+    const choice =
+      other || this._pickingSensor.has(entityId) ? OTHER_SENSOR : (stored ?? OWN_SENSOR);
+    const options: [string, TranslationKey][] = [
+      [OWN_SENSOR, "hybrid.trv_sensors.own"],
+      [ROOM_SENSOR, "hybrid.trv_sensors.room"],
+      [OTHER_SENSOR, "hybrid.trv_sensors.other"],
+    ];
+    const zone = this.hybridMaster.master_zone_trvs.includes(entityId);
+    const place = zone
+      ? localize("hybrid.trv_sensors.zone", l)
+      : areaId
+        ? this._areaName(areaId)
+        : "";
+    return html`<div class="radiator">
+      <rs-field .label=${[place, this._name(entityId)].filter((p) => p).join(" · ")}>
+        <ha-select
+          .label=${localize("hybrid.trv_sensors.label", l)}
+          .value=${choice}
+          .options=${options.map(([value, key]) => ({ value, label: localize(key, l) }))}
+          @selected=${(e: Event) => {
+            const v = getSelectValue(e) || OWN_SENSOR;
+            if (v === choice) return;
+            this._setPicking(entityId, v === OTHER_SENSOR);
+            // "Other" is stored once a sensor is picked; until then the TRV keeps its own
+            const next = v === ROOM_SENSOR ? ROOM_SENSOR : null;
+            if (next !== (stored ?? null)) this._setTrvSensor(entityId, next);
+          }}
+          @closed=${(e: Event) => e.stopPropagation()}
+          fixedMenuPosition
+        >
+          ${options.map(([v, key]) => html`<ha-list-item value=${v}>${localize(key, l)}</ha-list-item>`)}
+        </ha-select>
+      </rs-field>
+      ${
+        choice === OTHER_SENSOR
+          ? html`<ha-entity-picker
+              .hass=${this.hass}
+              .value=${other}
+              .includeDomains=${[...NUMERIC_DOMAINS, "climate"]}
+              .entityFilter=${(e: { entity_id: string }) =>
+                e.entity_id !== entityId && !e.entity_id.startsWith("climate.roommind")}
+              .label=${localize("hybrid.trv_sensors.pick", l)}
+              @value-changed=${(e: CustomEvent) => {
+                const v = (e.detail?.value as string) || "";
+                if (v === other) return;
+                this._setPicking(entityId, !v);
+                this._setTrvSensor(entityId, v || null);
+              }}
+            ></ha-entity-picker>`
+          : nothing
+      }
+      ${stored && this.hybridMaster.enabled ? this._renderTrvSensorStatus(entityId, l) : nothing}
+    </div>`;
+  }
+
+  private _renderTrvSensorStatus(entityId: string, l: string) {
+    const all = this._status?.decision?.metadata?.trv_sensors as
+      Record<string, HybridTrvSensorStatus> | undefined;
+    const s = all?.[entityId];
+    const key = s && TRV_SENSOR_STATES[s.state];
+    if (!s || !key) return nothing;
+    const temp = (v: unknown) =>
+      typeof v === "number" ? `${formatTempLocale(v, this.hass)}\u00a0${tempUnit(this.hass)}` : "–";
+    const shown = this.hass.states[entityId]?.attributes?.current_temperature;
+    const problem = ["unsupported", "no_source", "own_sensor", "no_reading"].includes(s.state);
+    return html`<p class=${problem ? "warn" : "note"} role="status">
+      ${localize(key, l, {
+        source: s.source ? this._name(s.source) : "–",
+        sent: temp(s.value),
+        shown:
+          typeof shown === "number"
+            ? `${shown.toLocaleString(l)}\u00a0${tempUnit(this.hass)}`
+            : "–",
+      })}
+    </p>`;
+  }
+
+  private _renderTrvSensors(l: string) {
+    const rows = sensorChoiceTrvs(this.hybridMaster, this.rooms);
+    return html`<div class="settings-section">
+      <h3 class="section-title">
+        ${localize("hybrid.section_trv_sensors", l)}
+        <rs-info-icon .text=${localize("hybrid.trv_sensors.hint", l)}></rs-info-icon>
+      </h3>
+      <p class="note">${localize("hybrid.trv_sensors.intro", l)}</p>
+      ${
+        rows.length
+          ? rows.map((r) => this._renderTrvSensorRow(r.entityId, r.areaId, l))
+          : html`<p class="note">${localize("hybrid.room_demand.no_rooms", l)}</p>`
+      }
     </div>`;
   }
 

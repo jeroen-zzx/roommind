@@ -89,6 +89,7 @@ def serialize_hybrid_master_config(config: HybridMasterConfig) -> dict[str, Any]
             "min_total_power": int(config.room_demand.min_total_power),
         },
         "radiators": [r.as_dict() for r in config.radiators],
+        "trv_sensors": [{"entity_id": t.entity_id, "sensor": t.sensor} for t in config.trv_sensors],
     }
 
 

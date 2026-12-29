@@ -5,10 +5,13 @@ import {
   hybridForSave,
   hybridWrittenEntities,
   hybridWrittenFrom,
+  sensorChoiceTrvs,
   setHybridSettings,
   usedHybridEntities,
   withHybridDefaults,
+  withTrvSensor,
 } from "./hybrid-master";
+import type { RoomConfig } from "../types";
 
 describe("withHybridDefaults", () => {
   it("starts in dry-run when nothing is stored", () => {
@@ -109,5 +112,42 @@ describe("basis room", () => {
   it("saves an empty choice as null", () => {
     const cfg = { ...withHybridDefaults({ enabled: true }), basis_room: "" };
     expect(hybridForSave(cfg).basis_room).toBeNull();
+  });
+});
+
+describe("temperature sensor per TRV", () => {
+  const rooms = {
+    bed: {
+      devices: [
+        { entity_id: "climate.bed", type: "trv" },
+        { entity_id: "climate.zone", type: "trv" },
+        { entity_id: "climate.airco", type: "ac" },
+      ],
+    },
+  } as unknown as Record<string, RoomConfig>;
+
+  it("lists each TRV once: master zone, rooms, then choices without a room", () => {
+    const cfg = withHybridDefaults({
+      master_zone_trvs: ["climate.zone"],
+      trv_sensors: [
+        { entity_id: "climate.gone", sensor: "room" },
+        { entity_id: "climate.bed", sensor: "room" },
+      ],
+    });
+    expect(sensorChoiceTrvs(cfg, rooms)).toEqual([
+      { entityId: "climate.zone", areaId: null },
+      { entityId: "climate.bed", areaId: "bed" },
+      { entityId: "climate.gone", areaId: null },
+    ]);
+  });
+
+  it("replaces and removes a choice, and saves none without a sensor", () => {
+    const room = withTrvSensor([], "climate.bed", "room");
+    const other = withTrvSensor(room, "climate.bed", "sensor.bed");
+    expect(other).toEqual([{ entity_id: "climate.bed", sensor: "sensor.bed" }]);
+    expect(withTrvSensor(other, "climate.bed", null)).toEqual([]);
+    const cfg = withHybridDefaults({ trv_sensors: [{ entity_id: "climate.bed", sensor: "" }] });
+    expect(hybridForSave(cfg).trv_sensors).toEqual([]);
+    expect(withHybridDefaults({}).trv_sensors).toEqual([]);
   });
 });

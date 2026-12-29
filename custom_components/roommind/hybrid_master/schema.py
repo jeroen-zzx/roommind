@@ -14,7 +14,7 @@ from typing import Any
 import voluptuous as vol
 
 from .conflicts import hybrid_conflict_message
-from .models import HybridMasterConfig
+from .models import SENSOR_ROOM, HybridMasterConfig
 from .radiators import MAX_RADIATORS, RADIATOR_TYPES
 from .storage import serialize_hybrid_master_config
 
@@ -132,6 +132,10 @@ _RADIATOR = vol.Schema(
     }
 )
 
+MAX_TRV_SENSORS = 60
+
+_TRV_SENSOR = vol.Schema({vol.Required("entity_id"): _ENTITY_ID, vol.Required("sensor"): _ENTITY_ID})
+
 HYBRID_MASTER_SCHEMA = vol.Schema(
     {
         vol.Optional("enabled"): bool,
@@ -152,6 +156,7 @@ HYBRID_MASTER_SCHEMA = vol.Schema(
         vol.Optional("circulation"): _CIRCULATION,
         vol.Optional("room_demand"): _ROOM_DEMAND,
         vol.Optional("radiators"): vol.All([_RADIATOR], vol.Length(max=MAX_RADIATORS)),
+        vol.Optional("trv_sensors"): vol.All([_TRV_SENSOR], vol.Length(max=MAX_TRV_SENSORS)),
     }
 )
 
@@ -255,6 +260,16 @@ def normalize_hybrid_master_settings(
         if rad.entity_id in radiator_ids:
             raise HybridMasterSettingsError("duplicate_entity", f"'{rad.entity_id}' has two radiators")
         radiator_ids.add(rad.entity_id)
+    sensor_ids: set[str] = set()
+    for choice in config.trv_sensors:
+        _check_entity(choice.entity_id, CLIMATE_DOMAINS, "trv_sensors", is_own)
+        if choice.sensor != SENSOR_ROOM:
+            _check_entity(choice.sensor, (*NUMERIC_DOMAINS, *CLIMATE_DOMAINS), "trv_sensors", is_own)
+        if choice.entity_id in sensor_ids:
+            raise HybridMasterSettingsError("duplicate_entity", f"'{choice.entity_id}' has two temperature sensors")
+        if choice.sensor == choice.entity_id:
+            raise HybridMasterSettingsError("invalid_entity", f"'{choice.entity_id}' cannot be its own room sensor")
+        sensor_ids.add(choice.entity_id)
     _check_roles(config)
     if config.basis_room and rooms is not None:
         room = rooms.get(config.basis_room)

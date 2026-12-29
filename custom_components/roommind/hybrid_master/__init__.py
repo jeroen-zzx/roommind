@@ -11,7 +11,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from homeassistant.const import EVENT_CALL_SERVICE
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.core import Event, HassJob, HomeAssistant, callback
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from ..const import (
@@ -22,11 +23,12 @@ from ..const import (
     ROOMMIND_CONTEXT_ID,
     make_roommind_context,
 )
-from ..utils.device_utils import get_trv_eids
+from ..utils.device_utils import ValveEntities, configured_valves, get_trv_eids
 from ..utils.schedule_utils import mask_override_band, override_until_for_room
 from .circulation import (
     CirculationAction,
     CirculationState,
+    TrvFlow,
     evaluate_circulation,
     read_trv_flow,
     release_all,
@@ -67,6 +69,9 @@ from .models import (
 )
 from .persistence import EscalationStateStore
 from .room_demand import RoomDemandResult, evaluate_room_demand
+from .trv_sensor import STORE_VERSION as TRV_SENSOR_STORE_VERSION
+from .trv_sensor import TrvSensorFeeder
+from .valves import async_open_valve, circulation_valves, forget_room_commands, pinned_open
 from .write_guard import WriteGuard
 
 _LOGGER = logging.getLogger(__name__)
@@ -77,6 +82,8 @@ _TOLERANCE = 0.15
 # Log a write by another controller the first time and then every this many times.
 _FOREIGN_LOG_EVERY = 10
 _FOREIGN_FORGET = timedelta(hours=24)
+# A configured device Home Assistant does not know for this long does not exist (not: starting up).
+_MISSING_AFTER = timedelta(minutes=10)
 # A master setpoint equal to a value this layer sent this recently is its own echo, not a dial.
 _OWN_ECHO_WINDOW = timedelta(minutes=15)
 # climate services that change what a master-zone TRV or the master does.
@@ -114,6 +121,13 @@ class HybridMasterManager:
         self._quatt_checked_at: float | None = None
         # TRVs that are devices of a RoomMind room (from the last cycle's room config).
         self._room_trvs: set[str] = set()
+        # Those of them RoomMind's room control commands now: only they are taken back by their room.
+        self._driven_trvs: set[str] = set()
+        # Degree entities of the TRVs whose valve RoomMind may pin (valves.py).
+        self._valves: dict[str, ValveEntities] = {}
+        # Configured devices Home Assistant does not know, since when; and those reported.
+        self._unknown_since: dict[str, datetime] = {}
+        self._missing: list[str] = []
         self._flow_low = False
         # Paced writes to the master and master-zone TRVs (write_guard.py).
         self.writes = WriteGuard()
@@ -139,6 +153,13 @@ class HybridMasterManager:
         if self._state_store is None and isinstance(hass, HomeAssistant):
             self._state_store = EscalationStateStore(hass, DOMAIN)
         self._state_restored = False
+        # TRVs that regulate on a room sensor (trv_sensor.py); only with a real Home Assistant.
+        self.trv_sensors: TrvSensorFeeder | None = None
+        self._unsub_stop: Any = None
+        if isinstance(hass, HomeAssistant):
+            self.trv_sensors = TrvSensorFeeder(
+                hass, Store(hass, TRV_SENSOR_STORE_VERSION, f"{DOMAIN}_hybrid_master_trv_sensors")
+            )
         # Basis room (fork extension): the master's setpoint seen last cycle, to notice a dial,
         # and the values sent to the master lately with when (their echo is not a dial).
         self._last_master_seen: float | None = None
@@ -168,12 +189,26 @@ class HybridMasterManager:
         """
         try:
             await self._async_apply_config(HybridMasterConfig.from_dict(settings))
-            return await self.async_evaluate_and_apply(**kwargs)
+            decision = await self.async_evaluate_and_apply(**kwargs)
+            await self._async_feed_trvs(decision, kwargs)
+            return decision
         except Exception as err:  # noqa: BLE001
             _LOGGER.exception("Hybrid Master: cycle failed; RoomMind continues without it")
             decision = HybridMasterDecision(active=False, reason="error", metadata={"errors": [str(err)]})
             self.last_decision = decision
             return decision
+
+    async def _async_feed_trvs(self, decision: HybridMasterDecision, cycle: dict[str, Any]) -> None:
+        """Room temperatures to the TRVs that regulate on them; a fault here stops nothing else."""
+        if self.trv_sensors is None:
+            return
+        cfg = self.config
+        active = cfg.enabled and not cfg.dry_run and bool(cycle.get("climate_control_active", True))
+        try:
+            await self.trv_sensors.async_run(cfg, cycle.get("rooms") or {}, active=active)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Hybrid Master: sending room temperatures to TRVs failed")
+        decision.metadata["trv_sensors"] = self.trv_sensors.status
 
     async def _async_apply_config(self, config: HybridMasterConfig) -> None:
         """Switch to a new config; between dry-run and live the held circulation TRVs change hands.
@@ -214,6 +249,9 @@ class HybridMasterManager:
     def _listen_for_service_calls(self) -> None:
         if self._unsub_service_calls is None and isinstance(self.hass, HomeAssistant):
             self._unsub_service_calls = self.hass.bus.async_listen(EVENT_CALL_SERVICE, self._on_service_call)
+        if self._unsub_stop is None and self.trv_sensors is not None:
+            # Before Home Assistant stops its integrations, so the command still reaches the TRVs
+            self._unsub_stop = self.hass.async_add_shutdown_job(HassJob(self.trv_sensors.async_stop))
 
     @callback
     def _on_service_call(self, event: Event) -> None:
@@ -351,7 +389,7 @@ class HybridMasterManager:
         prefix = "[dry-run] " if dry else ""
         for entity_id, setpoint, mode in action.releases:
             reason = "window_open" if entity_id in action.airing_released else action.reason
-            if entity_id in self._room_trvs:
+            if entity_id in self._driven_trvs:
                 # RoomMind takes it back next cycle and writes the room's own setpoint.
                 _LOGGER.info("%scirculation: hand %s back to its RoomMind room (%s)", prefix, entity_id, reason)
                 continue
@@ -379,6 +417,7 @@ class HybridMasterManager:
             )
             if dry:
                 continue
+            forget_room_commands(entity_id)
             held = state.held.get(entity_id)
             if held is not None and held.restore_hvac_mode == "off":
                 await self._async_call("set_hvac_mode", {"entity_id": entity_id, "hvac_mode": "heat"}, errors)
@@ -415,10 +454,11 @@ class HybridMasterManager:
         if self._flow_low:
             # Flow check: too little water flows while the heat pump runs, keep one more open.
             cfg = replace(cfg, min_open=cfg.min_open + 1)
-        candidates = [read_trv_flow(eid, self.hass.states.get(eid)) for eid in cfg.trvs]
+        candidates = [self._read_flow(eid) for eid in cfg.trvs]
         state = self.circ
         monitored_ids = {t for g in self.config.demand_groups for t in g.trvs} | set(self.config.master_zone_trvs)
-        monitored = [read_trv_flow(eid, self.hass.states.get(eid)) for eid in sorted(monitored_ids - set(cfg.trvs))]
+        monitored_ids |= self._room_trvs  # every radiator RoomMind knows carries flow
+        monitored = [self._read_flow(eid) for eid in sorted(monitored_ids - set(cfg.trvs))]
         heating = self._heating_expected(heat_source)
         self._heating = heating
         action = evaluate_circulation(
@@ -433,7 +473,30 @@ class HybridMasterManager:
             airing=self._trv_airing,
         )
         await self._async_apply_circulation(action, errors)
+        if not self.config.dry_run:
+            for eid in state.held:
+                if eid in self._valves:
+                    await async_open_valve(self.hass, eid, self._valves[eid])
         return action
+
+    def _read_flow(self, entity_id: str) -> TrvFlow:
+        return read_trv_flow(entity_id, self.hass.states.get(entity_id), pinned_open(entity_id))
+
+    def _check_missing(self, now: datetime) -> None:
+        """Configured thermostats and TRVs Home Assistant does not know (renamed, removed, a typo).
+
+        Such a TRV never asks for heat and never counts as open, without any sign of it.
+        """
+        cfg = self.config
+        configured = {t for g in cfg.demand_groups for t in g.trvs} | set(cfg.master_zone_trvs)
+        configured |= set(cfg.circulation.trvs) | ({cfg.master_thermostat} if cfg.master_thermostat else set())
+        unknown = {eid for eid in configured if self.hass.states.get(eid) is None}
+        self._unknown_since = {eid: self._unknown_since.get(eid, now) for eid in unknown}
+        missing = sorted(eid for eid, since in self._unknown_since.items() if now - since >= _MISSING_AFTER)
+        for eid in missing:
+            if eid not in self._missing:
+                _LOGGER.warning("Hybrid Master: %s is in the settings but does not exist in Home Assistant", eid)
+        self._missing = missing
 
     def _circulation_metadata(self, action: CirculationAction | None) -> dict[str, Any]:
         circ = self.circ
@@ -493,7 +556,12 @@ class HybridMasterManager:
         """The heat source heats or is about to; None when nothing tells either way."""
         known = False
         if self.state.escalated:
-            return True  # this layer raises the master: heat will be asked for
+            # This layer raises the master: heat will be asked for, unless the room is already
+            # warmer than the raised target. Counting that as heating held valves open for
+            # hours at night while the thermostat stayed idle.
+            measured, target = self._read_master_measured_temp(), self.state.last_target
+            if measured is None or target is None or target > measured:
+                return True
         st = self.hass.states.get(self.config.master_thermostat) if self.config.master_thermostat else None
         action = str((getattr(st, "attributes", {}) or {}).get("hvac_action") or "").lower() if st else ""
         if action and action not in _UNAVAILABLE_STATES:
@@ -602,8 +670,14 @@ class HybridMasterManager:
             if self._unsub_service_calls is not None:
                 self._unsub_service_calls()
                 self._unsub_service_calls = None
+            if self._unsub_stop is not None:
+                self._unsub_stop()
+                self._unsub_stop = None
+            if self.trv_sensors is not None:
+                await self.trv_sensors.async_stop()
             await self._async_restore_state()
             errors: list[str] = []
+            self._driven_trvs = set()  # no room control after this: give the setpoints back here
             await self._async_release_circulation(errors)
             await self._async_restore_basis(errors)
             self._save_state()
@@ -780,6 +854,13 @@ class HybridMasterManager:
         await self._async_restore_state()
         if rooms is not None:
             self._room_trvs = {eid for room in rooms.values() for eid in get_trv_eids(room.get("devices") or [])}
+            self._driven_trvs = {
+                eid
+                for room in rooms.values()
+                if climate_control_active and room.get("climate_control_enabled", True)
+                for eid in get_trv_eids(room.get("devices") or [])
+            }
+            self._valves = circulation_valves(rooms, configured_valves(rooms))
             self._update_deficits(rooms, room_states)
         # Dry-run writes nothing, so it also runs while RoomMind's climate control is off
         # (evaluation mode): that is exactly when you want to compare it with your setup.
@@ -819,6 +900,7 @@ class HybridMasterManager:
 
         eval_now = now or dt_util.now()
         self._forget_old_foreign_writes()
+        self._check_missing(eval_now)
         if self.state.escalated:
             self._master_set_by_person = False  # steering again: the escalation logic takes over
 
@@ -838,7 +920,9 @@ class HybridMasterManager:
             room_states,
             room_demand_cfg,
             climate_control_active=climate_control_active,
-            exclude_trvs=held,
+            # Held circulation TRVs count: the room asks with its own target and temperature, not
+            # with the setpoint the TRV is opened to. Left out, the room's demand stopped while
+            # its TRV was held, the master went back, the TRV was released and it all began again.
             outdoor_heating_max=outdoor_heating_max,
         )
         demand: DemandEvaluationResult = evaluate_trv_demand_groups(
@@ -944,6 +1028,7 @@ class HybridMasterManager:
                 "demanding_rooms": room_demand.demanding_rooms,
                 "room_power": room_demand.room_power,
                 "ignored_entities": demand.ignored_entities,
+                "missing_entities": self._missing,
                 "measured_temp": ctx.measured_temp,
                 "target_mode": self.config.escalation.target_mode,
                 "throttled": esc.throttled,

@@ -420,6 +420,21 @@ export interface HybridMasterSettings {
   room_demand: HybridRoomDemand;
   /** Radiator per TRV, optional; for the energy-saving insights (hybrid_master/radiators.py). */
   radiators: HybridRadiator[];
+  /** TRVs that regulate on another temperature than their own (hybrid_master/trv_sensor.py). */
+  trv_sensors: HybridTrvSensor[];
+}
+
+export interface HybridTrvSensor {
+  entity_id: string;
+  /** "room" (the sensor of its room) or an entity id. */
+  sensor: string;
+}
+
+/** Per TRV in `trv_sensors`: `metadata.trv_sensors` of the status. */
+export interface HybridTrvSensorStatus {
+  state: string;
+  source?: string | null;
+  value?: number | null;
 }
 
 export type HybridRadiatorType = "11" | "21" | "22" | "33" | "convector" | "floor";

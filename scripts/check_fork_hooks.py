@@ -125,6 +125,11 @@ HOOKS: tuple[Hook, ...] = (
         'compressor_conflict_message(merged.get("compressor_groups"), merged.get("hybrid_master"))',
         "a group's main device cannot be a Hybrid Master device",
     ),
+    Hook(
+        "custom_components/roommind/utils/price_utils.py",
+        "items = schedule_rows(attributes) if name == SCHEDULE_ATTRIBUTE else attributes.get(name)",
+        "ENTSO-E day schedule read as a price forecast",
+    ),
     # --- frontend hooks ---------------------------------------------------------------------
     Hook("frontend/src/components/settings/settings-categories.ts", 'id: "hybrid"', "settings category"),
     Hook("frontend/src/components/rs-settings.ts", 'import "./settings/rs-settings-hybrid";', "component import"),
@@ -205,6 +210,10 @@ FORK_FILES: tuple[str, ...] = (
     "custom_components/roommind/hybrid_master/write_guard.py",
     "custom_components/roommind/hybrid_master/radiators.py",
     "custom_components/roommind/hybrid_master/insights.py",
+    "custom_components/roommind/hybrid_master/trv_sensor.py",
+    "custom_components/roommind/hybrid_master/valves.py",
+    "custom_components/roommind/utils/price_schedule.py",
+    "frontend/src/components/settings/rs-settings-hybrid.test.ts",
     "frontend/src/utils/hybrid-insights.ts",
     "frontend/src/utils/hybrid-insights.test.ts",
     "frontend/src/utils/ha-select-options.test.ts",

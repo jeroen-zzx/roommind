@@ -21,7 +21,8 @@ predictable job.
 
 1. **Fork code lives in fork-owned files.** Python under `custom_components/roommind/hybrid_master/`,
    frontend in new files (`rs-settings-hybrid.ts`, `utils/hybrid-master.ts`, `utils/panel-path.ts`,
-   `locales/nl.json`), tests under `tests/hybrid_master/`, `tests/_fork_domain.py` and
+   `locales/nl.json`), `utils/price_schedule.py`, tests under `tests/hybrid_master/`,
+   `tests/_fork_domain.py`, `tests/utils/test_price_schedule.py` and
    `frontend/src/utils/*.test.ts` next to the fork utils.
 2. **Upstream files get hooks, not logic.** A hook is an import, a registration or a one-line
    call into fork code. Mark it with a `Fork extension` comment where the language allows it.
@@ -59,6 +60,7 @@ Upstream files the fork changes. `scripts/check_fork_hooks.py` checks each of th
 | `custom_components/roommind/__init__.py` | Card/panel URLs `f"/{DOMAIN}/…"`, `frontend_url_path=DOMAIN`, sidebar title by domain, `async_remove_panel(hass, DOMAIN)`; `await coordinator._hybrid_master.async_shutdown()` on unload | Works under any domain; upstream had `"roommind"` fixed. Unload hands circulation TRVs back and puts a raised master on its basis |
 | `custom_components/roommind/coordinator.py` | Hybrid Master imports, `self._hybrid_master = HybridMasterManager(hass)`, `async_run_cycle(settings.get("hybrid_master"), now=dt_util.now(), rooms=rooms, room_states=room_states, outdoor_heating_max=_heating_max(settings))` and `ensure_hybrid_master_sensors(self)` each cycle; `await self._hybrid_master.async_prepare(settings.get("hybrid_master"))` before the room loop (both never raise: an error skips the Hybrid Master part of the cycle, the rooms carry on); `cycling_eids \|= self._hybrid_master.held_valves() & …` in the room processing and `or eid in self._hybrid_master.held_valves()` in `_async_control_shared_devices`; history in `f".storage/{DOMAIN}_history"` | Runs the layer with the rooms' demand, keeps RoomMind off held circulation TRVs (state loaded before the rooms run, also right after a restart), adds its sensors once; own history folder |
 | `custom_components/roommind/websocket_api.py` | Imports; `"hybrid_master"` in `_SETTINGS_SAVE_FIELDS` and the save schema; `normalize_hybrid_master_settings(..., rooms=..., is_own=lambda eid: _is_roommind_entity(hass, eid))` in `websocket_save_settings`; `room_conflict_message(...)` in `_room_config_error` (room save and the shared device commands); `compressor_conflict_message(...)` just before `websocket_save_settings` stores; `async_register_hybrid_master_commands(hass)` | Saves the settings page, status and insights commands, one controller per device; RoomMind's own entities recognised by the entity registry, not by name |
+| `custom_components/roommind/utils/price_utils.py` | Import of `price_schedule.py`; `schedule_days` read as one more forecast list in `parse_price_forecast` | Prices of the ENTSO-E "Energy price schedule" sensor (outside `hybrid_master/`, which would be a circular import) |
 | `frontend/src/roommind-panel.ts` | Tab links, `_navigate`, `_navigateBack` use `panelUrl()` | Works under any domain |
 | `frontend/src/components/rs-settings.ts` | Category links via `panelUrl()`; import, `hybrid_master` entry in `SETTINGS`, `_hybridMaster` state, render case (with `.rooms`), summary case, `setHybridSettings(...)` in `_adopt` | Same; settings page wiring; room pages see changes |
 | `frontend/src/components/rs-device-section.ts` | `loadHybridWritten()` in `connectedCallback`; Hybrid Master devices left out of suggestions and picker; note `hybrid.room_devices_note` | One controller per device |
@@ -251,10 +253,12 @@ in the changelog below.
   Assistant like any sensor.
 - **Circulation (heat pump modes):** at least *Minimum open radiators* (default 2) stay open
   for flow. A TRV counts as open with `hvac_action: heating` (without `hvac_action`: setpoint
-  above room temperature). When fewer of the demand-group, master-zone and circulation TRVs are
-  open for the open delay, circulation TRVs are set to their `max_temp` (30 °C if unknown), in
-  list order, until the minimum is reached; they are left out of the demand evaluation, so they
-  do not start the heat source. When enough other radiators have been open for the close delay
+  above room temperature); a valve RoomMind pins itself (`valves.py`) counts by its pinned
+  opening instead, from 20 %. When fewer of the demand-group, master-zone, circulation and
+  RoomMind room TRVs are open for the open delay, circulation TRVs are set to their `max_temp` (30 °C if unknown), in
+  list order, until the minimum is reached, and a pinned valve is pinned fully open. The setpoint
+  they are opened to is no demand: the threshold rule skips them, and a RoomMind room keeps
+  asking with its own target (else the raise stopped as soon as its TRV was held). When enough other radiators have been open for the close delay
   they get their own setpoint (and mode) back, the last one opened first. A held TRV that goes
   unavailable or is changed by someone else is replaced at once; a setpoint changed by someone
   else is not restored. Switching Hybrid Master off, boiler-only mode or RoomMind's climate
@@ -262,7 +266,7 @@ in the changelog below.
   `sensor.<domain>_hybrid_master_circulation`. Circulation TRVs may also be in a demand group
   or be a RoomMind room device, not the master or a master-zone TRV.
   **Only while heating** (default on): held only while the heat source heats or is about to
-  (master `hvac_action: heating`, Hybrid Master raising, Quatt mode 1-4; pump modes 95-98 only
+  (master `hvac_action: heating`, Hybrid Master raising to above the measured temperature, Quatt mode 1-4; pump modes 95-98 only
   while the flow sensor is missing or below *Minimum flow*);
   otherwise handed back after the close delay, and opened at once (no open delay) when heating
   starts. Without any of these signals the old behaviour applies. **Coldest rooms first**
@@ -280,7 +284,8 @@ in the changelog below.
   excluded devices (as for a valve-protection cycle), so RoomMind does not write it; Hybrid
   Master's writes carry RoomMind's context, so the device setpoint tracker never takes them for
   a manual override. When released nothing is restored: RoomMind writes the room's own setpoint
-  (schedule) the next cycle. A circulation TRV outside RoomMind keeps its own schedule (TRV,
+  (schedule) the next cycle. Without room control to do that (climate control or the room's
+  switch off, unload) it gets back the setpoint it had. A circulation TRV outside RoomMind keeps its own schedule (TRV,
   HA schedule or automation) and gets back the setpoint it had.
 - **Flow check** (Quatt with a flow sensor, *Minimum flow*, default 0 = off): while the heat pump
   runs (Quatt mode 2/3) and the measured flow is below the minimum, one more radiator than
@@ -326,6 +331,18 @@ in the changelog below.
 - **Radiators (optional):** per TRV of a RoomMind room the radiator type (11/21/22/33,
   convector, floor heating) and size, or the datasheet output at 75/65/20 °C
   (`radiators.py`, EN 442 with exponent 1.3/1.4/1.1). Used only by the insights.
+- **Temperature sensor per TRV (`trv_sensors`, optional, `trv_sensor.py`):** a TRV with an external
+  temperature input (Zigbee2MQTT: `…external_temperature_input` and
+  `…temperature_sensor_select`, tested on the SONOFF TRVZB) can regulate on the room sensor or
+  another sensor. For a master-zone TRV the room sensor is what the master measures. The value is
+  written first, then the switch; again on a 0.2 K change or after 15 min. The TRV does **not** fall
+  back by itself, so it is switched back after 30 min without a usable reading (missing, outside
+  5–40 °C, nothing reported for 3 h), in dry-run, while Hybrid Master, RoomMind's climate control
+  or the room is off, on unload and when Home Assistant stops. A crash or power cut leaves the last
+  value in place until Home Assistant runs again. A source on a TRV that is itself fed is refused.
+  Not listed = nothing is written.
+- **Devices that do not exist:** a configured thermostat or TRV Home Assistant does not know for
+  10 min is logged once and shown on the settings page (`missing_entities`).
 - **Thermostat schedule from its room (`basis_room`, optional):** the master thermostat cannot be
   a device of a RoomMind room (one controller per device), so its schedule used to live
   elsewhere (Scheduler, the Tado app) and Hybrid Master took the master's own setpoint as basis.
@@ -444,6 +461,19 @@ separate targets) and keep the phone question as a small automation; then the tw
 features in bold.
 
 ## 10. Changelog (fork)
+
+### 2026-12-29 – Circulation and demand fixes, sensor per TRV, ENTSO-E prices (v2.3.0-hybrid.2)
+- Fixed (found live): a room stopped asking for heat while circulation held its TRV, so the master
+  went back, the TRV was released and it all began again.
+- Fixed (found live): a valve RoomMind pins itself was read by `hvac_action`: pinned open it counted
+  as closed, pinned at 5 % it was "opened" with a setpoint that did not move it.
+- Fixed: circulation held valves for hours while the master was raised but already warmer than its
+  raised target; RoomMind rooms outside every demand group did not count as open radiators; a held
+  room TRV stayed at its maximum when RoomMind's control was off; a false "external controller"
+  warning after circulation; an impossible supply temperature in the daily figures.
+- New: warning for configured devices that do not exist; temperature sensor per TRV (section 6a);
+  the ENTSO-E "Energy price schedule" sensor works as a price forecast. The other price sensors
+  of that integration list only ten points and are left alone.
 
 ### 2026-12-27 – Upstream 2.3.0 (v2.3.0-hybrid.1)
 - Upstream v2.3.0 merged: devices for several rooms, dampers, a room thermostat's setpoint from
