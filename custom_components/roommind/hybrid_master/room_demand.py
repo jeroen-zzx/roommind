@@ -18,6 +18,9 @@ or their heating power adds up to ``min_total_power`` (% summed over the rooms; 
 one slightly cold room does not raise the master on its own (like Versatile Thermostat's
 central boiler threshold).
 
+A TRV the circulation holds open counts like any other: the room asks with its own target, not
+with the setpoint the TRV is opened to.
+
 The TRVs of every room evaluated this way are "covered": the demand groups skip them. Pure
 logic on RoomMind's room config and room states; no service calls.
 """
@@ -77,7 +80,6 @@ def evaluate_room_demand(
     cfg: RoomDemandConfig,
     *,
     climate_control_active: bool,
-    exclude_trvs: set[str] | None = None,
     outdoor_heating_max: float = DEFAULT_OUTDOOR_HEATING_MAX,
 ) -> RoomDemandResult:
     """Demand from RoomMind's rooms; empty when off or while RoomMind does not control rooms.
@@ -97,7 +99,7 @@ def evaluate_room_demand(
         if not room.get("climate_control_enabled", True):
             continue
         devices = room.get("devices") or []
-        trvs = [eid for eid in get_trv_eids(devices) if not exclude_trvs or eid not in exclude_trvs]
+        trvs = get_trv_eids(devices)
         state = room_states.get(area_id)
         if not trvs or not state:
             continue

@@ -2,12 +2,14 @@
 
 A heat pump (hybrid or heat pump only) needs water flow. At least `min_open` radiators must be
 open (default 2). When fewer are open, configured circulation TRVs are opened fully (setpoint to
-their maximum) until the minimum is met. They do not ask for heat: they are left out of the
-demand evaluation while they are held open. When enough other radiators have been open for the
-close delay, held TRVs get their own setpoint back, the most recently opened first.
+their maximum) until the minimum is met. That setpoint does not ask for heat: the demand groups
+skip a held TRV, and its RoomMind room asks with its own target as before. When enough other
+radiators have been open for the close delay, held TRVs get their own setpoint back, the most
+recently opened first.
 
 A TRV counts as open when it reports `hvac_action: heating`; TRVs without `hvac_action` count
-as open while their setpoint is above the room temperature. Pure logic; the manager applies it.
+as open while their setpoint is above the room temperature. While RoomMind pins a TRV's valve
+(valves.py) the pinned opening decides instead. Pure logic; the manager applies it.
 
 Only while heating (`only_while_heating`, default on): the manager tells whether the heat source
 heats or is about to (master thermostat heating, Hybrid Master raising, Quatt asking, heating or
@@ -106,8 +108,11 @@ def _float(value: Any) -> float | None:
         return None
 
 
-def read_trv_flow(entity_id: str, state: Any) -> TrvFlow:
-    """Build a TrvFlow from a Home Assistant state object (or None)."""
+def read_trv_flow(entity_id: str, state: Any, pinned: bool | None = None) -> TrvFlow:
+    """Build a TrvFlow from a Home Assistant state object (or None).
+
+    ``pinned``: whether the valve RoomMind holds itself is open enough; None = not held.
+    """
     raw_state = str(getattr(state, "state", "")).lower() if state is not None else ""
     if state is None or raw_state in _UNAVAILABLE:
         return TrvFlow(entity_id=entity_id, available=False, open=False)
@@ -115,7 +120,9 @@ def read_trv_flow(entity_id: str, state: Any) -> TrvFlow:
     setpoint = _float(attrs.get("temperature"))
     current = _float(attrs.get("current_temperature"))
     action = str(attrs.get("hvac_action") or "").lower()
-    if action in _OPEN_ACTIONS:
+    if pinned is not None:
+        is_open = pinned
+    elif action in _OPEN_ACTIONS:
         is_open = True
     elif action in _CLOSED_ACTIONS or raw_state == "off":
         is_open = False
@@ -195,7 +202,7 @@ def evaluate_circulation(
     """Open or release circulation TRVs so that at least `cfg.min_open` radiators are open.
 
     `candidates`: the configured circulation TRVs, in order of preference.
-    `monitored`: every other radiator that can carry flow (demand groups, master zone).
+    `monitored`: every other radiator that can carry flow (demand groups, master zone, rooms).
     `check_takeover`: off in dry-run, where held TRVs were never really set.
     `heating`: the heat source heats or is about to; None = unknown (always keep flow).
     `deficits`: per TRV, its room's target minus its temperature (K); larger = colder room.

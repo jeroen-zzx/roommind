@@ -17,6 +17,8 @@ from .heat_source import HISTORY_DAYS, HeatLossState
 
 STATE_VERSION = 1
 SAVE_DELAY_SECONDS = 10
+# °C; a day's mean supply temperature above this is a counting error.
+MAX_PLAUSIBLE_SUPPLY = 90.0
 
 _DATETIME_FIELDS = (
     "last_written_at",
@@ -153,6 +155,18 @@ def heat_loss_to_dict(state: HeatLossState) -> dict[str, Any]:
     }
 
 
+def _plausible_day(day: dict[str, Any]) -> dict[str, Any]:
+    """Drop a supply temperature no heating system reaches, and the efficiency derived from it.
+
+    The day 2.2.0-hybrid.3 was installed divided a whole day's supply sum by the hours counted
+    since the update and got well over 100 °C.
+    """
+    supply = _parse_float(day.get("avg_supply"))
+    if supply is None or supply <= MAX_PLAUSIBLE_SUPPLY:
+        return day
+    return {**day, "avg_supply": None, "carnot_pct": None}
+
+
 def heat_loss_from_dict(raw: Any) -> HeatLossState:
     state = HeatLossState()
     if not isinstance(raw, dict):
@@ -188,7 +202,8 @@ def heat_loss_from_dict(raw: Any) -> HeatLossState:
     state.starts = starts if isinstance(starts, int) and not isinstance(starts, bool) and starts >= 0 else 0
     state.running = raw.get("running") is True
     history = raw.get("history")
-    state.history = [d for d in history if isinstance(d, dict)][-HISTORY_DAYS:] if isinstance(history, list) else []
+    days = [d for d in history if isinstance(d, dict)] if isinstance(history, list) else []
+    state.history = [_plausible_day(d) for d in days][-HISTORY_DAYS:]
     return state
 
 
