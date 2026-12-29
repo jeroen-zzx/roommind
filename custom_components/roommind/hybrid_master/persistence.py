@@ -24,6 +24,7 @@ _DATETIME_FIELDS = (
     "last_written_at",
     "demand_active_since",
     "demand_cleared_since",
+    "demand_paused_from",
     "home_since",
     "away_since",
     "last_change_at",

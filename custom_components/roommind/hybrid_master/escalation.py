@@ -44,6 +44,8 @@ class EscalationState:
     last_written_at: datetime | None = None
     demand_active_since: datetime | None = None
     demand_cleared_since: datetime | None = None
+    # When the demand that stopped last had begun: it goes on when it is back within the stop delay.
+    demand_paused_from: datetime | None = None
     home_since: datetime | None = None
     away_since: datetime | None = None
     economic_boost_active: bool = False
@@ -218,6 +220,20 @@ def _back_on_basis(state: EscalationState, ctx: EscalationContext, basis: float 
     return basis is None or (current is not None and abs(current - basis) < _SETPOINT_TOLERANCE)
 
 
+def _resumes(state: EscalationState, now: datetime, ecfg: EscalationConfig) -> bool:
+    """Demand is back before the stop delay passed, with the master still raised: it never stopped.
+
+    Taken for new demand it had to wait for the start delay again, and the master went back to its
+    basis at once: a gap of one cycle (every restart has one) dropped it for minutes.
+    """
+    return (
+        state.escalated
+        and state.last_target is not None
+        and state.demand_cleared_since is not None
+        and now - state.demand_cleared_since < timedelta(minutes=max(0, ecfg.debounce_stop_minutes))
+    )
+
+
 def evaluate_escalation(
     state: EscalationState,
     ctx: EscalationContext,
@@ -244,9 +260,13 @@ def evaluate_escalation(
 
     # Track demand start / stop debounce timers.
     if ctx.has_demand:
+        if state.demand_active_since is None and _resumes(state, now, ecfg):
+            state.demand_active_since = state.demand_paused_from
         state.demand_cleared_since = None
+        state.demand_paused_from = None
         state.demand_active_since = state.demand_active_since or now
     else:
+        state.demand_paused_from = state.demand_active_since or state.demand_paused_from
         state.demand_active_since = None
         state.demand_cleared_since = state.demand_cleared_since or now
 
