@@ -214,7 +214,8 @@ in the changelog below.
     Ratchet: it rises freely and only drops once it is more than step + 0.5 °C above the
     measurement. Equivalent to the template
     `min(measured + step, cap)` rounded to 0.5 with that hysteresis.
-- **Stop:** when demand stops the raised target is held for the stop delay, then (with *Back to
+- **Stop:** when demand stops the raised target is held for the stop delay (demand that is back
+  within it goes on as if it never stopped, start delay and boost timer included), then (with *Back to
   basis when demand stops*) the master returns to its basis and the master-zone TRVs follow.
 - **Away** (presence off for the away delay): back to basis.
 - **Dry-run** evaluates and logs even while RoomMind's climate control is off.
@@ -461,6 +462,12 @@ separate targets) and keep the phone question as a small automation; then the tw
 features in bold.
 
 ## 10. Changelog (fork)
+
+### 2026-12-29 – Short gaps in the heat demand (v2.3.0-hybrid.3)
+- Fixed (found live, after every restart and at night): demand that stopped for a moment and was
+  back within the stop delay counted as new demand, so the master dropped to its basis at once and
+  was raised again only after the start delay. It now stays raised, and the time towards the
+  larger step keeps counting.
 
 ### 2026-12-29 – Circulation and demand fixes, sensor per TRV, ENTSO-E prices (v2.3.0-hybrid.2)
 - Fixed (found live): a room stopped asking for heat while circulation held its TRV, so the master
