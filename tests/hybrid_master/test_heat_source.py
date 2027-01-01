@@ -211,7 +211,8 @@ async def test_low_flow_keeps_one_more_radiator_open():
     manager = HybridMasterManager(hass, cfg)
     manager._quatt_entities = {**discover_quatt_entities(ENTRIES), "flow_rate": "sensor.flow"}
     rooms = {a: {"devices": [{"entity_id": eid, "type": "trv"}]} for a, eid in (("a", hall), ("b", bath))}
-    decision = await manager.async_evaluate_and_apply(now=T0, rooms=rooms)
+    live = {a: {"current_temp": 18.0, "heat_target": 17.0} for a in rooms}
+    decision = await manager.async_evaluate_and_apply(now=T0, rooms=rooms, room_states=live)
     assert decision.metadata["circulation_flow_low"] is True
     assert decision.metadata["circulation_entities"] == [hall, bath]
 

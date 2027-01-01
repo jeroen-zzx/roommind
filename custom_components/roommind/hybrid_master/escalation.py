@@ -258,8 +258,13 @@ def evaluate_escalation(
         minutes=max(0, ecfg.presence_away_delay_minutes)
     )
 
+    # Demand that may raise the master: a room at or below the minimum target never does, so it
+    # must not run the start delay or the boost delays either, nor skip the stop delay.
+    highest_target = ctx.highest_secondary_target
+    demand = ctx.has_demand and highest_target is not None and highest_target > ecfg.min_secondary_target
+
     # Track demand start / stop debounce timers.
-    if ctx.has_demand:
+    if demand:
         if state.demand_active_since is None and _resumes(state, now, ecfg):
             state.demand_active_since = state.demand_paused_from
         state.demand_cleared_since = None
@@ -274,7 +279,7 @@ def evaluate_escalation(
         minutes=max(0, ecfg.debounce_start_minutes)
     )
     demand_cleared_debounced = (
-        not ctx.has_demand
+        not demand
         and state.demand_cleared_since is not None
         and (now - state.demand_cleared_since) >= timedelta(minutes=max(0, ecfg.debounce_stop_minutes))
     )
@@ -356,14 +361,11 @@ def evaluate_escalation(
     if away_debounced:
         return back_to_basis("away_reset")
 
-    highest_target = ctx.highest_secondary_target
-    target_above_min = highest_target is not None and highest_target > ecfg.min_secondary_target
-
-    if not demand_sustained or not home_debounced or not target_above_min or basis is None:
+    if not demand_sustained or not home_debounced or basis is None:
         if (
             state.escalated
             and not demand_cleared_debounced
-            and ctx.has_demand is False
+            and not demand
             and state.last_target
             and (basis is None or state.last_target > basis + _SETPOINT_TOLERANCE)
         ):

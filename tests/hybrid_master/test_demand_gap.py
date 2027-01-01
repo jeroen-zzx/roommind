@@ -125,3 +125,30 @@ def test_leaving_home_still_goes_back():
     master.run(10, False, is_home=False)
     assert master.run(15, False, is_home=False) == ("away_reset", BASIS)
     assert master.run(15.5, True, is_home=False)[1] == BASIS
+
+
+# --- demand of a room at or below the minimum target (18) never raises, so it runs no timer ---
+
+
+def test_a_cool_room_asking_first_does_not_use_up_the_start_delay():
+    master = Master()
+    for minute in (0, 5, 60):
+        assert master.run(minute, True, highest_secondary_target=17.0) == ("idle", BASIS)
+    assert master.run(60.5, True) == ("idle", BASIS)
+    assert master.run(65, True) == ("idle", BASIS)
+    assert master.run(65.5, True) == ("step_escalation", 21.5)
+
+
+def test_a_cool_room_still_asking_does_not_skip_the_stop_delay():
+    master = Master().raised()
+    assert master.run(10, True, highest_secondary_target=18.0) == ("stop_delay", 21.5)
+    assert master.run(12, True) == ("step_escalation", 21.5), "back within the delay: it never stopped"
+    master.run(20, True, highest_secondary_target=18.0)
+    assert master.run(25, True, highest_secondary_target=18.0) == ("return_to_basis", BASIS)
+
+
+def test_a_cool_room_does_not_count_towards_the_larger_step():
+    master = Master(winter_boost_delay_minutes=90)
+    master.run(0, True, highest_secondary_target=17.0)
+    master.run(100, True)
+    assert master.run(105, True) == ("step_escalation", 21.5)

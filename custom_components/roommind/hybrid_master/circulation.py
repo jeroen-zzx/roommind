@@ -248,7 +248,7 @@ def evaluate_circulation(
     deficits: dict[str, float] | None = None,
     airing: Iterable[str] | None = None,
     output_w: dict[str, float] | None = None,
-    rooms_known: bool = True,
+    starting: bool = False,
 ) -> CirculationAction:
     """Open or release circulation TRVs so that at least `cfg.min_open` radiators are open.
 
@@ -259,8 +259,9 @@ def evaluate_circulation(
     `deficits`: per TRV, its room's target minus its temperature (K); larger = colder room.
     `airing`: TRVs whose room has a window or door open; never opened, handed back when held.
     `output_w`: per TRV, the rated output of its radiator, where entered.
-    `rooms_known`: off while no room has a temperature yet (first cycle after a restart): then the
-    open delay applies, so the first radiator is not picked blindly.
+    `starting`: right after a start, while radiators or room temperatures are still missing. Nothing
+    is opened then (too few would count as open, and the choice would be blind), and a held TRV
+    that has not reported yet stays held.
     """
     _account_open_time(state, now)
     aired = set(airing or ())
@@ -282,6 +283,8 @@ def evaluate_circulation(
     for entity_id, held in list(state.held.items()):
         flow = by_id.get(entity_id)
         if flow is None or not flow.available:
+            if starting:
+                continue
             _release(state, entity_id, restore=False)
             replaced = True
             continue
@@ -331,7 +334,7 @@ def evaluate_circulation(
     just_started = False
     if heating:
         state.heating_since = state.heating_since or now
-        just_started = rooms_known and now - state.heating_since < timedelta(minutes=max(0, cfg.open_delay_minutes))
+        just_started = now - state.heating_since < timedelta(minutes=max(0, cfg.open_delay_minutes))
 
     needed = max(0, cfg.min_open - len(others))
     held_count = len(state.held)
@@ -340,7 +343,7 @@ def evaluate_circulation(
         state.surplus_since = None
         state.shortage_since = state.shortage_since or now
         delay = timedelta(minutes=max(0, cfg.open_delay_minutes))
-        if not replaced and not just_started and now - state.shortage_since < delay:
+        if starting or (not replaced and not just_started and now - state.shortage_since < delay):
             action.reason = "waiting_for_flow"
             return action
         for flow in candidate_list:
@@ -372,7 +375,12 @@ def evaluate_circulation(
         return action
 
     state.surplus_since = None
-    if state.held and deficits and _swap_to_colder(state, cfg, now, candidate_list, others, deficits, action):
+    if (
+        state.held
+        and deficits
+        and not starting
+        and _swap_to_colder(state, cfg, now, candidate_list, others, deficits, action)
+    ):
         return action
     action.reason = "holding_open" if state.held else "flow_ok"
     return action

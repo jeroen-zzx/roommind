@@ -38,7 +38,7 @@ import {
   type RoomTemps,
 } from "../utils/override";
 import { refreshRooms, setFeedHass, subscribeRooms, type RoomsFeed } from "./rooms-feed";
-import { panelBaseFromHass } from "../utils/panel-path";
+import { isRoomMindPlatform, panelBaseFromHass } from "../utils/panel-path";
 
 export interface RoomCardConfig {
   type: string;
@@ -116,7 +116,7 @@ export class RoomMindRoomCard extends LitElement {
 
   public static getStubConfig(hass?: HomeAssistant): RoomCardConfig {
     const own = Object.values(hass?.entities ?? {}).find(
-      (e) => e.platform === "roommind" && e.entity_id.startsWith("climate.") && e.area_id,
+      (e) => isRoomMindPlatform(e.platform) && e.entity_id.startsWith("climate.") && e.area_id,
     );
     return {
       type: "custom:roommind-room-card",

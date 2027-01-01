@@ -86,6 +86,8 @@ _FOREIGN_LOG_EVERY = 10
 _FOREIGN_FORGET = timedelta(hours=24)
 # A configured device Home Assistant does not know for this long does not exist (not: starting up).
 _MISSING_AFTER = timedelta(minutes=10)
+# After a start the circulation opens nothing until every radiator has reported, at most this long.
+_START_WAIT = timedelta(minutes=5)
 # A master setpoint equal to a value this layer sent this recently is its own echo, not a dial.
 _OWN_ECHO_WINDOW = timedelta(minutes=15)
 # climate services that change what a master-zone TRV or the master does.
@@ -147,6 +149,10 @@ class HybridMasterManager:
         self._heating: bool | None = None
         # Room deficit (target - temperature, K) per TRV, from the last cycle's room states.
         self._trv_deficit: dict[str, float] = {}
+        # TRVs whose room has no temperature (yet), and the wait for them after a start (_starting).
+        self._trv_unread: set[str] = set()
+        self._started = False
+        self._start_wait_since: datetime | None = None
         # TRVs whose RoomMind room has a window or door open (RoomMind's own delays applied).
         self._trv_airing: set[str] = set()
         # Mean temperature of the rooms with a radiator valve (the house, for W/K).
@@ -483,7 +489,7 @@ class HybridMasterManager:
             heating=heating,
             deficits=self._trv_deficit,
             airing=self._trv_airing,
-            rooms_known=bool(self._trv_deficit),
+            starting=self._starting(now, [*candidates, *monitored]),
             output_w={rad.entity_id: rated_output_w(rad) or 0.0 for rad in self.config.radiators},
         )
         await self._async_apply_circulation(action, errors)
@@ -492,6 +498,18 @@ class HybridMasterManager:
                 if eid in self._valves:
                     await async_open_valve(self.hass, eid, self._valves[eid])
         return action
+
+    def _starting(self, now: datetime, radiators: list[TrvFlow]) -> bool:
+        """Right after a start: some radiators or room temperatures have not been reported yet.
+
+        Ends for good once all have, or after _START_WAIT (one with an empty battery never does).
+        """
+        if self._started:
+            return False
+        self._start_wait_since = self._start_wait_since or now
+        complete = all(r.available for r in radiators) and not self._trv_unread & set(self._circulation_trvs)
+        self._started = complete or now - self._start_wait_since >= _START_WAIT
+        return not self._started
 
     def _read_flow(self, entity_id: str) -> TrvFlow:
         return read_trv_flow(entity_id, self.hass.states.get(entity_id), pinned_open(entity_id))
@@ -608,6 +626,7 @@ class HybridMasterManager:
         """Target minus temperature of each TRV's RoomMind room (larger = colder), and the airing TRVs."""
         deficits: dict[str, float] = {}
         airing: set[str] = set()
+        unread: set[str] = set()
         temps: list[float] = []
         for area_id, room in (rooms or {}).items():
             rs = (room_states or {}).get(area_id) or {}
@@ -615,6 +634,8 @@ class HybridMasterManager:
             trvs = get_trv_eids(room.get("devices") or [])
             if rs.get("window_open") is True:
                 airing.update(trvs)
+            if current is None:
+                unread.update(trvs)
             if current is not None and trvs:
                 temps.append(current)  # heated rooms only: a garden "room" is no part of the house
             target = parse_float(rs.get("heat_target"))
@@ -627,6 +648,7 @@ class HybridMasterManager:
                 deficits[eid] = max(round(target - current, 2), deficits.get(eid, float("-inf")))
         self._trv_deficit = deficits
         self._trv_airing = airing
+        self._trv_unread = unread
         self._house_temp = round(sum(temps) / len(temps), 2) if temps else None
 
     def _end_escalation(self) -> None:

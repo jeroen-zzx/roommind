@@ -8,6 +8,7 @@ import type {
   SharedDeviceRoom,
 } from "../types";
 import { localize, type TranslationKey } from "./localize";
+import { isRoomMindPlatform } from "./panel-path";
 import { formatTempLocale, tempUnit } from "./temperature";
 import { getEntitiesForArea, type RoomHint } from "./room-state";
 
@@ -258,7 +259,7 @@ export function readingText(entityId: string, hass: HomeAssistant): string {
 /** RoomMind's own climate entities cannot be a room's device. */
 export function isOwnEntity(entityId: string, hass: HomeAssistant): boolean {
   const platform = hass.entities?.[entityId]?.platform;
-  if (platform) return platform === "roommind";
+  if (platform) return isRoomMindPlatform(platform);
   return entityId.substring(entityId.indexOf(".") + 1).startsWith("roommind_");
 }
 

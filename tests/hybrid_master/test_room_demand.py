@@ -153,7 +153,9 @@ async def test_circulation_trv_in_a_room_is_held_via_roommind_and_handed_back_to
     )
     manager = HybridMasterManager(hass, cfg)
     rooms = {"hall": ROOMS["hall"]}
-    decision = await manager.async_evaluate_and_apply(now=T0, rooms=rooms, room_states={"hall": _rs()})
+    decision = await manager.async_evaluate_and_apply(
+        now=T0, rooms=rooms, room_states={"hall": {**_rs(), "current_temp": 18.0}}
+    )
     assert decision.metadata["circulation_entities"] == [HALL_TRV]
     assert decision.metadata["circulation_room_devices"] == [HALL_TRV]
     # The coordinator leaves it out of the hall's room control while held.
@@ -175,7 +177,9 @@ async def test_dry_run_holds_nothing_for_roommind():
         circulation={"open_delay_minutes": 0, "min_open": 2},
     )
     manager = HybridMasterManager(_hass(_states()), cfg)
-    decision = await manager.async_evaluate_and_apply(now=T0, rooms={"hall": ROOMS["hall"]}, room_states={})
+    decision = await manager.async_evaluate_and_apply(
+        now=T0, rooms={"hall": ROOMS["hall"]}, room_states={"hall": {"current_temp": 18.0}}
+    )
     assert decision.metadata["circulation_entities"] == [HALL_TRV]
     assert manager.held_valves() == set()
 

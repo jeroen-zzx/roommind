@@ -201,6 +201,7 @@ def _flow_hass() -> SimpleNamespace:
 
 
 HALL_ROOM = {"hall": {"devices": [{"entity_id": HALL, "type": "trv"}]}}
+HALL_LIVE = {"hall": {"current_temp": 18.0, "heat_target": 17.0}}
 
 
 def _circ_settings(dry_run: bool) -> dict:
@@ -216,12 +217,14 @@ def _circ_settings(dry_run: bool) -> dict:
 async def test_dry_run_holds_are_never_saved_and_dropped_when_going_live():
     hass = _flow_hass()
     manager = HybridMasterManager(hass)
-    dry = await manager.async_run_cycle(_circ_settings(True), now=T0, rooms=HALL_ROOM)
+    dry = await manager.async_run_cycle(_circ_settings(True), now=T0, rooms=HALL_ROOM, room_states=HALL_LIVE)
     assert dry.metadata["circulation_entities"] == [HALL]
     assert manager.circulation.held == {}  # the saved, live state is untouched
     hass.services.async_call.assert_not_called()
 
-    live = await manager.async_run_cycle(_circ_settings(False), now=T0 + timedelta(minutes=1), rooms=HALL_ROOM)
+    live = await manager.async_run_cycle(
+        _circ_settings(False), now=T0 + timedelta(minutes=1), rooms=HALL_ROOM, room_states=HALL_LIVE
+    )
     # Before: the dry-run hold counted as open, so the TRV was never actually opened.
     assert live.metadata["circulation_entities"] == [HALL]
     assert _calls(hass, HALL)[0].args[2] == {"entity_id": HALL, "temperature": 30.0}
@@ -235,7 +238,7 @@ async def test_going_from_live_to_dry_run_hands_the_held_trvs_back():
         restore_setpoint=17.0, restore_hvac_mode="heat", forced_setpoint=30.0, opened_at=T0
     )
     manager.config = HybridMasterConfig.from_dict(_circ_settings(False))
-    await manager.async_run_cycle(_circ_settings(True), now=T0, rooms=HALL_ROOM)
+    await manager.async_run_cycle(_circ_settings(True), now=T0, rooms=HALL_ROOM, room_states=HALL_LIVE)
     assert manager.circulation.held == {}
     assert _calls(hass, HALL)[0].args[2] == {"entity_id": HALL, "temperature": 17.0}
 

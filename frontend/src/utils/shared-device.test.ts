@@ -344,6 +344,7 @@ describe("sensor and icon", () => {
       "sensor.hall_a": { entity_id: "sensor.hall_a", area_id: "hall" },
       "sensor.hall_b": { entity_id: "sensor.hall_b", area_id: "hall" },
       "climate.kitchen_climate": { entity_id: "climate.kitchen_climate", platform: "roommind" },
+      "climate.fork_climate": { entity_id: "climate.fork_climate", platform: "roommind_hybrid" },
     },
     devices: {},
   } as unknown as HomeAssistant;
@@ -361,6 +362,7 @@ describe("sensor and icon", () => {
 
   test("own entities by platform, by name only without a registry entry", () => {
     expect(isOwnEntity("climate.kitchen_climate", hass)).toBe(true);
+    expect(isOwnEntity("climate.fork_climate", hass)).toBe(true);
     expect(isOwnEntity("climate.roommind_kitchen", hass)).toBe(true);
     expect(isOwnEntity("climate.furnace", hass)).toBe(false);
   });
