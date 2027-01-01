@@ -474,6 +474,14 @@ features in bold.
 
 ## 10. Changelog (fork)
 
+### 2027-01-01 – Upstream fixes after v2.3.0 (v2.3.0-hybrid.6)
+- Upstream cb295ea7 merged (15 commits after v2.3.0, no conflicts): idle commands wait for a device that
+  is unavailable or still unknown after a restart, range-only thermostats get a valid idle setpoint,
+  an AC is never set above 35 °C while heating, rooms with their own radiator valve on a shared boiler
+  are judged by that valve, sensors with their own temperature unit are shown in Home Assistant's unit,
+  occupancy left out of the diagnostics history, and planning takes less CPU time.
+- No change to the Hybrid Master, its settings or the hooks.
+
 ### 2027-01-01 – Restart, delays and own entities (v2.3.0-hybrid.5)
 - Fixed (found live): after a restart circulation opened the one radiator that had already reported,
   in a room that was warm enough, because the others did not count as open yet. It now waits for all of
