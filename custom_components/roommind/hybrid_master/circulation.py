@@ -1,7 +1,7 @@
 """Circulation TRVs: keep enough radiators open for the heat pump.
 
 A heat pump (hybrid or heat pump only) needs water flow. At least `min_open` radiators must be
-open (default 2). When fewer are open, configured circulation TRVs are opened fully (setpoint to
+open (default 2). When fewer are open, TRVs of RoomMind rooms are opened fully (setpoint to
 their maximum) until the minimum is met. That setpoint does not ask for heat: the demand groups
 skip a held TRV, and its RoomMind room asks with its own target as before. When enough other
 radiators have been open for the close delay, held TRVs get their own setpoint back, the most
@@ -16,10 +16,16 @@ heats or is about to (master thermostat heating, Hybrid Master raising, Quatt as
 running its pump). While it does not, held TRVs are handed back after the close delay; when it
 starts, the TRVs open at once instead of after the open delay.
 
-Coldest rooms first (`prefer_cold_rooms`, default on): with each TRV's room deficit (target
-minus room temperature, from RoomMind) the TRVs of the coldest rooms open first, and a held TRV
-whose room is ``SWAP_OVERHEAT`` above its target is swapped for a clearly colder one, at most
-once per ``SWAP_INTERVAL``.
+Which TRVs (`circulation_trvs`): those of every RoomMind room, except the rooms in
+`exclude_rooms`, rooms RoomMind does not heat, and the master's own zone (warming that room tells
+the master the house is warm, and the heat pump stops).
+
+The room that needs heat most first: with each TRV's room deficit (target minus room temperature,
+from RoomMind) the TRVs of the rooms furthest below their target open first, or least above it
+when all are warm. Rooms within ``SIMILAR_DEFICIT`` of each other count as equal; there the
+largest radiator (radiators.py) goes first. A room without a known deficit comes last. A held TRV
+whose room is ``SWAP_OVERHEAT`` above its target is swapped for a clearly colder one, at most once
+per ``SWAP_INTERVAL``.
 
 Never into an open window (`airing`): a TRV whose RoomMind room has a window or door open is not
 opened, and a held one is handed back at once (the room's own window setback takes over). Such a
@@ -34,6 +40,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from ..const import CLIMATE_MODE_COOL_ONLY
+from ..utils.device_utils import get_trv_eids
 from .models import CirculationConfig
 
 _UNAVAILABLE = {"unavailable", "unknown", "none", ""}
@@ -48,6 +56,8 @@ DEFAULT_MAX_SETPOINT = 30.0
 SWAP_OVERHEAT = 1.0
 SWAP_MARGIN = 0.5
 SWAP_INTERVAL = timedelta(minutes=30)
+# Rooms whose deficits differ less than this need heat equally; the largest radiator decides.
+SIMILAR_DEFICIT = 0.3
 
 
 @dataclass
@@ -138,6 +148,45 @@ def read_trv_flow(entity_id: str, state: Any, pinned: bool | None = None) -> Trv
     )
 
 
+def circulation_trvs(
+    rooms: dict[str, dict[str, Any]], exclude_rooms: Iterable[str], exclude_trvs: Iterable[str]
+) -> list[str]:
+    """The TRVs the circulation may open: those of every room RoomMind heats.
+
+    ``exclude_rooms``: never used (the setting, and the master's own room). A TRV several rooms
+    share is out when one of them is. ``exclude_trvs``: the master and its zone.
+    """
+    no_rooms = set(exclude_rooms)
+    allowed: dict[str, None] = {}
+    barred = set(exclude_trvs)
+    for area_id, room in sorted(rooms.items()):
+        trvs = get_trv_eids(room.get("devices") or [])
+        if (
+            area_id in no_rooms
+            or room.get("is_outdoor", False)
+            or not room.get("climate_control_enabled", True)
+            or room.get("climate_mode") == CLIMATE_MODE_COOL_ONLY
+        ):
+            barred.update(trvs)
+        else:
+            allowed.update(dict.fromkeys(trvs))
+    return [eid for eid in allowed if eid not in barred]
+
+
+def _by_need(candidates: list[TrvFlow], deficits: dict[str, float], output_w: dict[str, float]) -> list[TrvFlow]:
+    """Most heat needed first; among rooms that need about the same, the largest radiator."""
+    known = sorted((c for c in candidates if c.entity_id in deficits), key=lambda c: -deficits[c.entity_id])
+    ordered: list[TrvFlow] = []
+    while known:
+        # Compared with the coldest one left, so a chain of small steps never counts as equal
+        limit = deficits[known[0].entity_id] - SIMILAR_DEFICIT
+        similar = [c for c in known if deficits[c.entity_id] > limit]
+        pick = max(similar, key=lambda c: output_w.get(c.entity_id, 0.0))  # a tie keeps the coldest
+        known.remove(pick)
+        ordered.append(pick)
+    return ordered + [c for c in candidates if c.entity_id not in deficits]
+
+
 def _account_open_time(state: CirculationState, now: datetime) -> None:
     """Add the time since the last cycle to today's open time while any TRV is held."""
     today = now.date()
@@ -198,24 +247,28 @@ def evaluate_circulation(
     heating: bool | None = None,
     deficits: dict[str, float] | None = None,
     airing: Iterable[str] | None = None,
+    output_w: dict[str, float] | None = None,
+    rooms_known: bool = True,
 ) -> CirculationAction:
     """Open or release circulation TRVs so that at least `cfg.min_open` radiators are open.
 
-    `candidates`: the configured circulation TRVs, in order of preference.
+    `candidates`: the TRVs that may be opened (`circulation_trvs`).
     `monitored`: every other radiator that can carry flow (demand groups, master zone, rooms).
     `check_takeover`: off in dry-run, where held TRVs were never really set.
     `heating`: the heat source heats or is about to; None = unknown (always keep flow).
     `deficits`: per TRV, its room's target minus its temperature (K); larger = colder room.
     `airing`: TRVs whose room has a window or door open; never opened, handed back when held.
+    `output_w`: per TRV, the rated output of its radiator, where entered.
+    `rooms_known`: off while no room has a temperature yet (first cycle after a restart): then the
+    open delay applies, so the first radiator is not picked blindly.
     """
     _account_open_time(state, now)
     aired = set(airing or ())
     all_candidates = list(candidates)
-    candidate_list = [c for c in all_candidates if c.entity_id not in aired]
-    if cfg.prefer_cold_rooms and deficits:
-        # Stable: TRVs without a room (0) and ties keep the configured order.
-        candidate_list.sort(key=lambda f: -deficits.get(f.entity_id, 0.0))
-    by_id = {c.entity_id: c for c in all_candidates}
+    candidate_list = _by_need([c for c in all_candidates if c.entity_id not in aired], deficits or {}, output_w or {})
+    usable = {c.entity_id for c in all_candidates}
+    monitored = list(monitored)
+    by_id = {c.entity_id: c for c in [*monitored, *all_candidates]}
     action = CirculationAction()
     replaced = False
 
@@ -240,6 +293,10 @@ def evaluate_circulation(
             and (held.restore_setpoint is None or abs(sp - held.restore_setpoint) > _SETPOINT_TOLERANCE)
         ):
             action.releases.append(_release(state, entity_id, restore=False))
+            replaced = True
+        elif entity_id not in usable:
+            # Its room is no longer used (excluded, its control switched off, left the room).
+            action.releases.append(_release(state, entity_id))
             replaced = True
 
     seen: set[str] = set()
@@ -274,7 +331,7 @@ def evaluate_circulation(
     just_started = False
     if heating:
         state.heating_since = state.heating_since or now
-        just_started = now - state.heating_since < timedelta(minutes=max(0, cfg.open_delay_minutes))
+        just_started = rooms_known and now - state.heating_since < timedelta(minutes=max(0, cfg.open_delay_minutes))
 
     needed = max(0, cfg.min_open - len(others))
     held_count = len(state.held)
@@ -315,12 +372,7 @@ def evaluate_circulation(
         return action
 
     state.surplus_since = None
-    if (
-        state.held
-        and cfg.prefer_cold_rooms
-        and deficits
-        and _swap_to_colder(state, cfg, now, candidate_list, others, deficits, action)
-    ):
+    if state.held and deficits and _swap_to_colder(state, cfg, now, candidate_list, others, deficits, action):
         return action
     action.reason = "holding_open" if state.held else "flow_ok"
     return action
@@ -342,11 +394,11 @@ def _swap_to_colder(
     if not too_warm:
         return False
     warmest = min(too_warm, key=lambda eid: deficits[eid])
-    for flow in candidates:  # coldest first
+    for flow in candidates:  # the room that needs heat most first
         if not flow.available or flow.entity_id in state.held or flow.entity_id in others:
             continue
-        if deficits.get(flow.entity_id, 0.0) < deficits[warmest] + SWAP_MARGIN:
-            return False  # sorted: nothing colder enough follows
+        if flow.entity_id not in deficits or deficits[flow.entity_id] < deficits[warmest] + SWAP_MARGIN:
+            continue
         action.releases.append(_release(state, warmest))
         action.opens.append(_hold(state, cfg, flow, now))
         state.last_swap_at = now

@@ -26,7 +26,7 @@ STUDY = "climate.study_trv"
 BED = "climate.bedroom_trv"
 KIDS = "climate.kids_trv"
 MASTER = "climate.master_thermostat"
-CFG = CirculationConfig(trvs=[HALL, BATH, STUDY], open_delay_minutes=5, close_delay_minutes=5, min_open=2)
+CFG = CirculationConfig(open_delay_minutes=5, close_delay_minutes=5, min_open=2)
 
 
 def _flow(eid: str, *, open_: bool = False, available: bool = True, sp: float = 17.0) -> TrvFlow:
@@ -111,13 +111,13 @@ def test_unavailable_held_trv_is_replaced_without_delay():
 
 
 def test_not_enough_candidates_is_reported():
-    cfg = CirculationConfig(trvs=[HALL], open_delay_minutes=0, min_open=2)
+    cfg = CirculationConfig(open_delay_minutes=0, min_open=2)
     action = _run(CirculationState(), 0, [_flow(HALL)], [], cfg)
     assert action.opens == [(HALL, 30.0)] and action.reason == "not_enough_candidates"
 
 
 def test_setpoint_changed_by_someone_else_is_not_restored():
-    cfg = CirculationConfig(trvs=[HALL], open_delay_minutes=0, min_open=1)
+    cfg = CirculationConfig(open_delay_minutes=0, min_open=1)
     state = CirculationState()
     _run(state, 0, [_flow(HALL)], [], cfg)
     assert _run(state, 1, [_flow(HALL, sp=17.0)], [], cfg).reason == "holding_open"  # report delay
@@ -150,12 +150,15 @@ def _hass(hall_attrs: dict) -> SimpleNamespace:
     return SimpleNamespace(states=SimpleNamespace(get=objs.get), services=SimpleNamespace(async_call=AsyncMock()))
 
 
+ROOMS = {"hall": {"devices": [{"entity_id": HALL, "type": "trv"}]}}
+
+
 def _cfg(**kw) -> HybridMasterConfig:
     raw = {
         "enabled": True,
         "master_thermostat": MASTER,
         "demand_groups": [{"name": "rooms", "delta": 0.5, "trvs": [BED, HALL]}],
-        "circulation": {"trvs": [HALL], "open_delay_minutes": 0, "close_delay_minutes": 0, "min_open": 1},
+        "circulation": {"open_delay_minutes": 0, "close_delay_minutes": 0, "min_open": 1},
     }
     raw.update(kw)
     return HybridMasterConfig.from_dict(raw)
@@ -165,14 +168,14 @@ def _cfg(**kw) -> HybridMasterConfig:
 async def test_manager_opens_circulation_trv_and_leaves_it_out_of_demand():
     hass = _hass({"temperature": 17.0, "current_temperature": 18.0, "hvac_action": "idle", "max_temp": 30})
     manager = HybridMasterManager(hass, _cfg())
-    decision = await manager.async_evaluate_and_apply(now=T0)
+    decision = await manager.async_evaluate_and_apply(now=T0, rooms=ROOMS)
     hass.services.async_call.assert_any_call(
         "climate", "set_temperature", {"entity_id": HALL, "temperature": 30.0}, blocking=False, context=ANY
     )
     assert decision.metadata["circulation_entities"] == [HALL]
     # Held open at 30 °C, it must not count as a room asking for heat.
     hass.states.get(HALL).attributes["temperature"] = 30.0
-    second = await manager.async_evaluate_and_apply(now=T0 + timedelta(minutes=1))
+    second = await manager.async_evaluate_and_apply(now=T0 + timedelta(minutes=1), rooms=ROOMS)
     assert HALL not in second.demanding_entities
     assert not second.active
 
@@ -181,16 +184,16 @@ async def test_manager_opens_circulation_trv_and_leaves_it_out_of_demand():
 async def test_manager_hands_back_when_switched_off_and_writes_nothing_in_dry_run():
     hass = _hass({"temperature": 17.0, "current_temperature": 18.0, "hvac_action": "idle"})
     manager = HybridMasterManager(hass, _cfg())
-    await manager.async_evaluate_and_apply(now=T0)
+    await manager.async_evaluate_and_apply(now=T0, rooms=ROOMS)
     manager.config = _cfg(enabled=False)
     hass.services.async_call.reset_mock()
-    await manager.async_evaluate_and_apply(now=T0 + timedelta(minutes=1))
+    await manager.async_evaluate_and_apply(now=T0 + timedelta(minutes=1), rooms=ROOMS, climate_control_active=False)
     hass.services.async_call.assert_any_call(
         "climate", "set_temperature", {"entity_id": HALL, "temperature": 17.0}, blocking=False, context=ANY
     )
 
     dry = HybridMasterManager(_hass({"temperature": 17.0, "current_temperature": 18.0}), _cfg(dry_run=True))
-    decision = await dry.async_evaluate_and_apply(now=T0)
+    decision = await dry.async_evaluate_and_apply(now=T0, rooms=ROOMS)
     assert decision.metadata["circulation_entities"] == [HALL]
     dry.hass.services.async_call.assert_not_called()
 
@@ -198,6 +201,8 @@ async def test_manager_hands_back_when_switched_off_and_writes_nothing_in_dry_ru
 @pytest.mark.asyncio
 async def test_boiler_only_needs_no_circulation():
     hass = _hass({"temperature": 17.0, "current_temperature": 18.0, "hvac_action": "idle"})
-    decision = await HybridMasterManager(hass, _cfg(system_mode="boiler_only")).async_evaluate_and_apply(now=T0)
+    decision = await HybridMasterManager(hass, _cfg(system_mode="boiler_only")).async_evaluate_and_apply(
+        now=T0, rooms=ROOMS
+    )
     assert decision.metadata["circulation_entities"] == []
     hass.services.async_call.assert_not_called()

@@ -60,7 +60,7 @@ def test_disabled_hybrid_does_not_block_rooms():
 
 def test_circulation_trvs_may_be_room_devices():
     """RoomMind leaves a held circulation TRV alone, so it may stay a device of its room."""
-    raw = {**HYBRID, "circulation": {"trvs": ["climate.hall_trv"]}}
+    raw = {**HYBRID, "circulation": {"min_open": 1}}
     assert "climate.hall_trv" not in hybrid_written_entities(raw)
     assert room_conflict_message({"devices": [{"entity_id": "climate.hall_trv", "type": "trv"}]}, raw) is None
 

@@ -149,7 +149,7 @@ async def test_circulation_trv_in_a_room_is_held_via_roommind_and_handed_back_to
     hass = _hass(_states())
     cfg = _cfg(
         system_mode="hybrid_heat_pump",
-        circulation={"trvs": [HALL_TRV], "open_delay_minutes": 0, "close_delay_minutes": 0, "min_open": 2},
+        circulation={"open_delay_minutes": 0, "close_delay_minutes": 0, "min_open": 2},
     )
     manager = HybridMasterManager(hass, cfg)
     rooms = {"hall": ROOMS["hall"]}
@@ -172,7 +172,7 @@ async def test_dry_run_holds_nothing_for_roommind():
     cfg = _cfg(
         dry_run=True,
         system_mode="hybrid_heat_pump",
-        circulation={"trvs": [HALL_TRV], "open_delay_minutes": 0, "min_open": 2},
+        circulation={"open_delay_minutes": 0, "min_open": 2},
     )
     manager = HybridMasterManager(_hass(_states()), cfg)
     decision = await manager.async_evaluate_and_apply(now=T0, rooms={"hall": ROOMS["hall"]}, room_states={})

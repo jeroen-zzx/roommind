@@ -29,6 +29,7 @@ from .circulation import (
     CirculationAction,
     CirculationState,
     TrvFlow,
+    circulation_trvs,
     evaluate_circulation,
     read_trv_flow,
     release_all,
@@ -68,6 +69,7 @@ from .models import (
     parse_float,
 )
 from .persistence import EscalationStateStore
+from .radiators import rated_output_w
 from .room_demand import RoomDemandResult, evaluate_room_demand
 from .trv_sensor import STORE_VERSION as TRV_SENSOR_STORE_VERSION
 from .trv_sensor import TrvSensorFeeder
@@ -123,6 +125,8 @@ class HybridMasterManager:
         self._room_trvs: set[str] = set()
         # Those of them RoomMind's room control commands now: only they are taken back by their room.
         self._driven_trvs: set[str] = set()
+        # Those of them the circulation may open (circulation.py).
+        self._circulation_trvs: list[str] = []
         # Degree entities of the TRVs whose valve RoomMind may pin (valves.py).
         self._valves: dict[str, ValveEntities] = {}
         # Configured devices Home Assistant does not know, since when; and those reported.
@@ -360,11 +364,18 @@ class HybridMasterManager:
 
     def _circulation_wanted(self) -> bool:
         """Heat pump modes need flow; boiler only does not."""
-        return bool(self.config.circulation.trvs) and self.config.system_mode != "boiler_only"
+        return bool(self._circulation_trvs) and self.config.system_mode != "boiler_only"
 
     def _circulation_missing(self) -> bool:
-        """A heat pump mode without circulation TRVs: not safe to run live."""
-        return self.config.system_mode != "boiler_only" and not self.config.circulation.trvs
+        """A heat pump mode without a radiator to open for flow: not safe to run live."""
+        return self.config.system_mode != "boiler_only" and not self._circulation_trvs
+
+    def _find_circulation_trvs(self, rooms: dict[str, dict[str, Any]]) -> list[str]:
+        """Every room's TRVs, without the excluded rooms and the master's own zone and room."""
+        cfg = self.config
+        own_room = [cfg.basis_room] if cfg.basis_room else []
+        own = [*cfg.master_zone_trvs, *([cfg.master_thermostat] if cfg.master_thermostat else [])]
+        return circulation_trvs(rooms, [*cfg.circulation.exclude_rooms, *own_room], own)
 
     async def _async_call(self, service: str, data: dict[str, Any], errors: list[str]) -> None:
         """Call a climate service as RoomMind; failures are logged and reported, never swallowed.
@@ -454,11 +465,12 @@ class HybridMasterManager:
         if self._flow_low:
             # Flow check: too little water flows while the heat pump runs, keep one more open.
             cfg = replace(cfg, min_open=cfg.min_open + 1)
-        candidates = [self._read_flow(eid) for eid in cfg.trvs]
+        candidates = [self._read_flow(eid) for eid in self._circulation_trvs]
         state = self.circ
         monitored_ids = {t for g in self.config.demand_groups for t in g.trvs} | set(self.config.master_zone_trvs)
         monitored_ids |= self._room_trvs  # every radiator RoomMind knows carries flow
-        monitored = [self._read_flow(eid) for eid in sorted(monitored_ids - set(cfg.trvs))]
+        monitored_ids |= set(state.held)  # one that may no longer be opened still has to be handed back
+        monitored = [self._read_flow(eid) for eid in sorted(monitored_ids - set(self._circulation_trvs))]
         heating = self._heating_expected(heat_source)
         self._heating = heating
         action = evaluate_circulation(
@@ -471,6 +483,8 @@ class HybridMasterManager:
             heating=heating,
             deficits=self._trv_deficit,
             airing=self._trv_airing,
+            rooms_known=bool(self._trv_deficit),
+            output_w={rad.entity_id: rated_output_w(rad) or 0.0 for rad in self.config.radiators},
         )
         await self._async_apply_circulation(action, errors)
         if not self.config.dry_run:
@@ -489,7 +503,7 @@ class HybridMasterManager:
         """
         cfg = self.config
         configured = {t for g in cfg.demand_groups for t in g.trvs} | set(cfg.master_zone_trvs)
-        configured |= set(cfg.circulation.trvs) | ({cfg.master_thermostat} if cfg.master_thermostat else set())
+        configured |= {cfg.master_thermostat} if cfg.master_thermostat else set()
         unknown = {eid for eid in configured if self.hass.states.get(eid) is None}
         self._unknown_since = {eid: self._unknown_since.get(eid, now) for eid in unknown}
         missing = sorted(eid for eid, since in self._unknown_since.items() if now - since >= _MISSING_AFTER)
@@ -511,7 +525,7 @@ class HybridMasterManager:
             "circulation_room_devices": sorted(set(circ.held) & self._room_trvs),
             "circulation_heating": self._heating,
             "circulation_deficits": {eid: self._trv_deficit[eid] for eid in circ.held if eid in self._trv_deficit},
-            "circulation_airing": sorted(self._trv_airing & set(self.config.circulation.trvs)),
+            "circulation_airing": sorted(self._trv_airing & set(self._circulation_trvs)),
         }
 
     def _track_heat_loss(self, now: datetime, reading: HeatSourceReading | None, outdoor: float | None = None) -> None:
@@ -609,7 +623,8 @@ class HybridMasterManager:
             if current is None or target is None:
                 continue
             for eid in trvs:
-                deficits[eid] = round(target - current, 2)
+                # A TRV several rooms share: the one that needs heat most
+                deficits[eid] = max(round(target - current, 2), deficits.get(eid, float("-inf")))
         self._trv_deficit = deficits
         self._trv_airing = airing
         self._house_temp = round(sum(temps) / len(temps), 2) if temps else None
@@ -860,6 +875,7 @@ class HybridMasterManager:
                 if climate_control_active and room.get("climate_control_enabled", True)
                 for eid in get_trv_eids(room.get("devices") or [])
             }
+            self._circulation_trvs = self._find_circulation_trvs(rooms)
             self._valves = circulation_valves(rooms, configured_valves(rooms))
             self._update_deficits(rooms, room_states)
         # Dry-run writes nothing, so it also runs while RoomMind's climate control is off

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_HYBRID_MASTER,
+  circulationRooms,
   climateInSameArea,
   hybridForSave,
   hybridWrittenEntities,
@@ -78,12 +79,34 @@ describe("one controller per device", () => {
 });
 
 describe("circulation", () => {
-  it("keeps circulation TRVs; they may stay room devices", () => {
-    const raw = { enabled: true, circulation: { trvs: ["climate.hall", ""] } };
+  it("has defaults and no excluded rooms", () => {
+    const raw = { enabled: true, circulation: { exclude_rooms: ["bed"] } };
+    expect(withHybridDefaults({}).circulation.exclude_rooms).toEqual([]);
     expect(withHybridDefaults(raw).circulation.open_delay_minutes).toBe(5);
     expect(withHybridDefaults(raw).circulation.min_open).toBe(2);
-    expect(hybridForSave(withHybridDefaults(raw)).circulation.trvs).toEqual(["climate.hall"]);
-    expect(hybridWrittenFrom(raw).has("climate.hall")).toBe(false);
+    expect(hybridForSave(withHybridDefaults(raw)).circulation.exclude_rooms).toEqual(["bed"]);
+  });
+
+  it("finds the rooms that can take part, like the backend", () => {
+    const room = (id: string, extra = {}) => ({
+      devices: [{ entity_id: `climate.${id}`, type: "trv" }],
+      ...extra,
+    });
+    const rooms = {
+      bed: room("bed"),
+      garden: room("garden", { is_outdoor: true }),
+      office: room("office", { climate_control_enabled: false }),
+      server: room("server", { climate_mode: "cool_only" }),
+      living: room("living"),
+      zone: room("zone"),
+      landing: { devices: [{ entity_id: "climate.ac", type: "ac" }] },
+    } as unknown as Record<string, RoomConfig>;
+    const cfg = withHybridDefaults({
+      basis_room: "living",
+      master_zone_trvs: ["climate.zone"],
+      circulation: { exclude_rooms: ["bed"] },
+    });
+    expect(circulationRooms(cfg, rooms)).toEqual([{ areaId: "bed", trvs: ["climate.bed"] }]);
   });
 });
 

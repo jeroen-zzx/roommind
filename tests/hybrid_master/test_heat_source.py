@@ -204,13 +204,14 @@ async def test_low_flow_keeps_one_more_radiator_open():
             state="heat", attributes={"temperature": 17.0, "current_temperature": 18.0, "hvac_action": "idle"}
         )
     hass = SimpleNamespace(states=SimpleNamespace(get=objs.get), services=SimpleNamespace(async_call=AsyncMock()))
-    circulation = {"trvs": [hall, bath], "open_delay_minutes": 0, "min_open": 1, "min_flow_lph": 500}
+    circulation = {"open_delay_minutes": 0, "min_open": 1, "min_flow_lph": 500}
     cfg = HybridMasterConfig.from_dict(
         {"enabled": True, "master_thermostat": master, "heat_source_driver": "quatt_cic", "circulation": circulation}
     )
     manager = HybridMasterManager(hass, cfg)
     manager._quatt_entities = {**discover_quatt_entities(ENTRIES), "flow_rate": "sensor.flow"}
-    decision = await manager.async_evaluate_and_apply(now=T0)
+    rooms = {a: {"devices": [{"entity_id": eid, "type": "trv"}]} for a, eid in (("a", hall), ("b", bath))}
+    decision = await manager.async_evaluate_and_apply(now=T0, rooms=rooms)
     assert decision.metadata["circulation_flow_low"] is True
     assert decision.metadata["circulation_entities"] == [hall, bath]
 

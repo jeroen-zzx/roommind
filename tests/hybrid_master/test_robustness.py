@@ -246,7 +246,7 @@ def _flow(eid: str, *, open_: bool = False, sp: float = 17.0, max_sp: float = 30
     return TrvFlow(entity_id=eid, available=True, open=open_, setpoint=sp, hvac_mode="heat", max_setpoint=max_sp)
 
 
-CIRC = CirculationConfig(trvs=[HALL, BATH, STUDY], open_delay_minutes=5, close_delay_minutes=5, min_open=1)
+CIRC = CirculationConfig(open_delay_minutes=5, close_delay_minutes=5, min_open=1)
 
 
 def test_circulation_opens_at_once_when_heating_starts_and_hands_back_when_it_stops():
@@ -268,30 +268,21 @@ def test_circulation_keeps_the_old_behaviour_when_heating_is_unknown_or_the_opti
     state = CirculationState()
     evaluate_circulation(state, CIRC, T0, [_flow(HALL)], [], heating=None)
     assert evaluate_circulation(state, CIRC, T0 + timedelta(minutes=5), [_flow(HALL)], [], heating=None).opens
-    always = CirculationConfig(trvs=[HALL], open_delay_minutes=0, min_open=1, only_while_heating=False)
+    always = CirculationConfig(open_delay_minutes=0, min_open=1, only_while_heating=False)
     assert evaluate_circulation(CirculationState(), always, T0, [_flow(HALL)], [], heating=False).opens
 
 
 def test_circulation_opens_the_coldest_room_first_at_the_configured_setpoint():
-    cfg = CirculationConfig(trvs=[HALL, BATH, STUDY], open_delay_minutes=0, min_open=1, open_setpoint=24.0)
+    cfg = CirculationConfig(open_delay_minutes=0, min_open=1, open_setpoint=24.0)
     deficits = {HALL: -0.5, BATH: -4.0, STUDY: 1.5}  # the bathroom is 4 K too warm
     action = evaluate_circulation(
         CirculationState(), cfg, T0, [_flow(HALL), _flow(BATH), _flow(STUDY, max_sp=22.0)], [], deficits=deficits
     )
     assert action.opens == [(STUDY, 22.0)]  # coldest room; capped by the TRV's own maximum
-    plain = evaluate_circulation(
-        CirculationState(),
-        CirculationConfig(trvs=[HALL, BATH], open_delay_minutes=0, min_open=1, prefer_cold_rooms=False),
-        T0,
-        [_flow(HALL), _flow(BATH)],
-        [],
-        deficits={HALL: -3.0, BATH: 2.0},
-    )
-    assert plain.opens == [(HALL, 30.0)]  # list order
 
 
 def test_a_held_trv_in_a_room_that_got_too_warm_is_swapped_for_a_colder_one():
-    cfg = CirculationConfig(trvs=[BATH, STUDY], open_delay_minutes=0, close_delay_minutes=0, min_open=1)
+    cfg = CirculationConfig(open_delay_minutes=0, close_delay_minutes=0, min_open=1)
     state = CirculationState()
     evaluate_circulation(state, cfg, T0, [_flow(BATH), _flow(STUDY)], [], deficits={BATH: 0.5, STUDY: 0.2})
     assert set(state.held) == {BATH}
@@ -314,7 +305,7 @@ def test_a_held_trv_in_a_room_that_got_too_warm_is_swapped_for_a_colder_one():
 
 
 def test_circulation_never_opens_a_trv_in_a_room_with_a_window_open():
-    cfg = CirculationConfig(trvs=[HALL, BATH, STUDY], open_delay_minutes=0, min_open=1)
+    cfg = CirculationConfig(open_delay_minutes=0, min_open=1)
     deficits = {HALL: 0.5, BATH: 0.2, STUDY: 3.0}  # the airing study is the coldest room
     action = evaluate_circulation(
         CirculationState(), cfg, T0, [_flow(HALL), _flow(BATH), _flow(STUDY)], [], deficits=deficits, airing=[STUDY]
@@ -325,7 +316,7 @@ def test_circulation_never_opens_a_trv_in_a_room_with_a_window_open():
 
 
 def test_a_held_trv_is_handed_back_at_once_when_its_window_opens_and_replaced_without_delay():
-    cfg = CirculationConfig(trvs=[STUDY, HALL], open_delay_minutes=30, close_delay_minutes=30, min_open=1)
+    cfg = CirculationConfig(open_delay_minutes=30, close_delay_minutes=30, min_open=1)
     state = CirculationState()
     evaluate_circulation(state, cfg, T0, [_flow(STUDY), _flow(HALL)], [], heating=True)
     assert set(state.held) == {STUDY}
@@ -337,7 +328,7 @@ def test_a_held_trv_is_handed_back_at_once_when_its_window_opens_and_replaced_wi
 
 
 def test_an_open_radiator_in_an_airing_room_still_counts_as_flow_until_it_closes():
-    cfg = CirculationConfig(trvs=[HALL, STUDY], open_delay_minutes=0, min_open=1)
+    cfg = CirculationConfig(open_delay_minutes=0, min_open=1)
     action = evaluate_circulation(
         CirculationState(), cfg, T0, [_flow(HALL), _flow(STUDY, open_=True)], [], airing=[STUDY]
     )

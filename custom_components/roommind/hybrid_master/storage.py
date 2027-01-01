@@ -70,7 +70,7 @@ def serialize_hybrid_master_config(config: HybridMasterConfig) -> dict[str, Any]
             "boiler_efficiency": float(config.economic_boost.boiler_efficiency),
         },
         "circulation": {
-            "trvs": list(config.circulation.trvs),
+            "exclude_rooms": list(config.circulation.exclude_rooms),
             "open_delay_minutes": int(config.circulation.open_delay_minutes),
             "close_delay_minutes": int(config.circulation.close_delay_minutes),
             "min_open": int(config.circulation.min_open),
@@ -79,7 +79,6 @@ def serialize_hybrid_master_config(config: HybridMasterConfig) -> dict[str, Any]
             "open_setpoint": (
                 float(config.circulation.open_setpoint) if config.circulation.open_setpoint is not None else None
             ),
-            "prefer_cold_rooms": bool(config.circulation.prefer_cold_rooms),
         },
         "room_demand": {
             "enabled": bool(config.room_demand.enabled),

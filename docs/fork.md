@@ -256,38 +256,43 @@ in the changelog below.
   for flow. A TRV counts as open with `hvac_action: heating` (without `hvac_action`: setpoint
   above room temperature); a valve RoomMind pins itself (`valves.py`) counts by its pinned
   opening instead, from 20 %. When fewer of the demand-group, master-zone, circulation and
-  RoomMind room TRVs are open for the open delay, circulation TRVs are set to their `max_temp` (30 °C if unknown), in
-  list order, until the minimum is reached, and a pinned valve is pinned fully open. The setpoint
+  RoomMind room TRVs are open for the open delay, circulation TRVs are set to their `max_temp` (30 °C if unknown)
+  until the minimum is reached, and a pinned valve is pinned fully open. The setpoint
   they are opened to is no demand: the threshold rule skips them, and a RoomMind room keeps
   asking with its own target (else the raise stopped as soon as its TRV was held). When enough other radiators have been open for the close delay
   they get their own setpoint (and mode) back, the last one opened first. A held TRV that goes
   unavailable or is changed by someone else is replaced at once; a setpoint changed by someone
   else is not restored. Switching Hybrid Master off, boiler-only mode or RoomMind's climate
   control off (live) hands them back at once. Kept across restarts; open time per day in
-  `sensor.<domain>_hybrid_master_circulation`. Circulation TRVs may also be in a demand group
-  or be a RoomMind room device, not the master or a master-zone TRV.
+  `sensor.<domain>_hybrid_master_circulation`. Circulation TRVs may also be in a demand group.
+  **Which ones** (`circulation_trvs`): there is no list to choose from. Every TRV of a RoomMind room
+  takes part, except the rooms under *Never use* (`circulation.exclude_rooms`, default none),
+  outdoor rooms, cooling-only rooms, rooms whose climate control is off, and the master, its zone and
+  the basis room (warming those makes the heat pump stop). A shared TRV is out when one of its rooms
+  is. A held TRV that drops out is handed back and replaced at once.
   **Only while heating** (default on): held only while the heat source heats or is about to
   (master `hvac_action: heating`, Hybrid Master raising to above the measured temperature, Quatt mode 1-4; pump modes 95-98 only
   while the flow sensor is missing or below *Minimum flow*);
   otherwise handed back after the close delay, and opened at once (no open delay) when heating
-  starts. Without any of these signals the old behaviour applies. **Coldest rooms first**
-  (default on): circulation TRVs of RoomMind rooms are ordered by target minus room
-  temperature; a held one whose room is 1 K above target is swapped for one at least 0.5 K
+  starts. Without any of these signals the old behaviour applies. **The room that needs heat most
+  first:** ordered by target minus room temperature (a room without a known target last). Rooms less
+  than 0.3 K apart count as equal: there the largest radiator (*Radiators*, unknown sizes last) goes
+  first. Until the rooms have a temperature (first cycle after a restart) the open delay applies.
+  A held one whose room is 1 K above target is swapped for one at least 0.5 K
   colder, at most every 30 min. **Open to** (default: the TRV's maximum) sets the open setpoint.
   **Never into an open window:** a circulation TRV whose RoomMind room has a window or door open
   (after the room's own open delay) is not opened, and a held one is handed back at once (log
   reason `window_open`); a replacement opens without the open delay. A radiator there that is
   still open counts as flow until RoomMind has closed it. Attribute `circulation_airing` lists
   the circulation TRVs skipped for this.
-  **Required** with a heat pump: without circulation TRVs Hybrid Master does not steer live
+  **Required** with a heat pump: without a TRV it may open Hybrid Master does not steer live
   (reason `circulation_required`; dry-run still evaluates).
 - **Circulation TRV in a RoomMind room:** while held open the coordinator adds it to the room's
   excluded devices (as for a valve-protection cycle), so RoomMind does not write it; Hybrid
   Master's writes carry RoomMind's context, so the device setpoint tracker never takes them for
   a manual override. When released nothing is restored: RoomMind writes the room's own setpoint
   (schedule) the next cycle. Without room control to do that (climate control or the room's
-  switch off, unload) it gets back the setpoint it had. A circulation TRV outside RoomMind keeps its own schedule (TRV,
-  HA schedule or automation) and gets back the setpoint it had.
+  switch off, unload) it gets back the setpoint it had.
 - **Flow check** (Quatt with a flow sensor, *Minimum flow*, default 0 = off): while the heat pump
   runs (Quatt mode 2/3) and the measured flow is below the minimum, one more radiator than
   *Minimum open radiators* is kept open. Compared in the unit of the Quatt flow sensor.
@@ -462,6 +467,16 @@ separate targets) and keep the phone question as a small automation; then the tw
 features in bold.
 
 ## 10. Changelog (fork)
+
+### 2027-01-01 – Circulation chooses the rooms itself (v2.3.0-hybrid.4)
+- **Circulation** no longer has a list of TRVs: every radiator of a RoomMind room takes part, and the
+  room that needs the heat most goes first. Rooms that need about the same: the largest radiator.
+- New setting *Never use* (`circulation.exclude_rooms`), empty by default. The settings
+  `circulation.trvs` and `circulation.prefer_cold_rooms` are gone; stored ones are ignored.
+- TRVs outside RoomMind rooms can no longer serve as circulation TRVs.
+- A held TRV whose room drops out (excluded, its climate control off, TRV removed) now gets its
+  setpoint back instead of being forgotten while open.
+- In the first cycle after a restart, without room temperatures, no radiator is opened at random.
 
 ### 2026-12-29 – Short gaps in the heat demand (v2.3.0-hybrid.3)
 - Fixed (found live, after every restart and at night): demand that stopped for a moment and was

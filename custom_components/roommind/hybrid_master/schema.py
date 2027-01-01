@@ -97,18 +97,18 @@ _ECONOMIC = vol.Schema(
     }
 )
 
-MAX_CIRCULATION_TRVS = 10
-
 _CIRCULATION = vol.Schema(
     {
-        vol.Optional("trvs"): vol.All([_ENTITY_ID], vol.Length(max=MAX_CIRCULATION_TRVS)),
+        vol.Optional("exclude_rooms"): vol.All([vol.All(str, vol.Length(max=255))], vol.Length(max=50)),
         vol.Optional("open_delay_minutes"): _range(int, 0, 60),
         vol.Optional("close_delay_minutes"): _range(int, 0, 60),
         vol.Optional("min_open"): _range(int, 1, 5),
         vol.Optional("min_flow_lph"): _range(int, 0, 3000),
         vol.Optional("only_while_heating"): bool,
         vol.Optional("open_setpoint"): vol.Any(None, _range(float, 15.0, 35.0)),
-        vol.Optional("prefer_cold_rooms"): bool,
+        # Settings up to hybrid.3, still sent by a page that was open during the update.
+        vol.Remove("trvs"): object,
+        vol.Remove("prefer_cold_rooms"): object,
     }
 )
 
@@ -207,18 +207,6 @@ def _check_roles(config: HybridMasterConfig) -> None:
         for trv in group.trvs:
             claim(trv, f"demand group '{group.name}'")
 
-    # Circulation TRVs may also be in a demand group (they are left out of demand while held
-    # open), but not be the master thermostat or a master-zone TRV.
-    circulation: set[str] = set()
-    for trv in config.circulation.trvs:
-        if trv in circulation:
-            raise HybridMasterSettingsError("duplicate_entity", f"'{trv}' is listed twice as circulation TRV")
-        if seen.get(trv) in ("master_thermostat", "master_zone_trv"):
-            raise HybridMasterSettingsError(
-                "duplicate_entity", f"'{trv}' is used as {seen[trv]} and as circulation TRV"
-            )
-        circulation.add(trv)
-
 
 def normalize_hybrid_master_settings(
     raw: Any,
@@ -252,8 +240,6 @@ def normalize_hybrid_master_settings(
     for group in config.demand_groups:
         for trv in group.trvs:
             _check_entity(trv, CLIMATE_DOMAINS, f"demand group '{group.name}'", is_own)
-    for trv in config.circulation.trvs:
-        _check_entity(trv, CLIMATE_DOMAINS, "circulation", is_own)
     radiator_ids: set[str] = set()
     for rad in config.radiators:
         _check_entity(rad.entity_id, CLIMATE_DOMAINS, "radiators", is_own)
