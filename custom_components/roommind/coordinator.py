@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
 from functools import partial
@@ -22,7 +22,6 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     AC_COOLING_BOOST_TARGET,
-    AC_HEATING_BOOST_TARGET,
     CLIMATE_MODE_COOL_ONLY,
     CLIMATE_MODE_HEAT_ONLY,
     COMPRESSOR_STATE_SETTLE_SECONDS,
@@ -92,6 +91,8 @@ from .control.mpc_controller import (
     MPCController,
     ac_boost_delta,
     ac_boost_limit,
+    ac_heating_boost,
+    ac_setpoint_in_head_frame,
     acs_not_heating,
     async_idle_device,
     boost_cap_ha,
@@ -1192,17 +1193,34 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return room
         return {**room, "devices": [d for d in room.get("devices", []) if d.get("entity_id") not in eids]}
 
-    def _shared_vote(self, eid: str, *, room: dict, **kwargs: Any) -> RoomVote:
-        vote = room_vote(eid, room=room, **kwargs)
+    def _shared_vote(self, eid: str, shared: Collection[str], *, room: dict, can_cool: bool, **kwargs: Any) -> RoomVote:
+        vote = room_vote(eid, room=room, can_cool=can_cool, **kwargs)
         if self._only_feeds(eid, room):
             # Its own valve ends the heat, however long the boiler runs for the others, and asks through the group
             return replace(vote, mode=MODE_IDLE, too_warm=None, too_cold=None, self_regulated=False)
+        if not can_cool and self._heats_through_own_valve(eid, room, shared):
+            # A boiler cannot overheat a room whose valve is closed; a unit that also cools may blow into it
+            return replace(vote, too_warm=None)
         return vote
 
     def _only_feeds(self, eid: str, room: dict) -> bool:
         """The room's thermostat runs the boiler, but the heat comes through a group unit of the room."""
         group = self._compressor_manager.get_groups().get(self._fed_masters.get(eid, ""))
         return group is not None and bool(set(group.members) & set(get_all_entity_ids(room.get("devices", []))))
+
+    @staticmethod
+    def _heats_through_own_valve(eid: str, room: dict, shared: Collection[str]) -> bool:
+        """Closed radiator valves of its own keep the heat of a shared boiler out (#722).
+
+        Not with a damper (the device blows into the room), nor when the room chooses between
+        its heat sources: there the radiator is a second one next to the ducts.
+        """
+        devices = room.get("devices", [])
+        return (
+            any(e not in shared for e in get_trv_eids(devices))
+            and not get_dampers(devices, eid)
+            and not room.get("heat_source_orchestration", False)
+        )
 
     def _shared_coil_drying(self, eids: frozenset[str]) -> bool:
         return any(o.coil_dry.skip_ekf_training for eid in eids if (o := self._shared.outcomes.get(eid)))
@@ -1425,7 +1443,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             rs.setdefault("shared_idle_devices", []).append(eid)
         if only_shared:
             rs["commanded_mode"] = decision.mode if served else MODE_IDLE
-        if share.has_sensor and (only_shared or rs["mode"] == MODE_IDLE) and not self._only_feeds(eid, share.room):
+        if (
+            share.has_sensor
+            and (only_shared or rs["mode"] == MODE_IDLE)
+            and not self._only_feeds(eid, share.room)
+            and not (running == MODE_HEATING and self._heats_through_own_valve(eid, share.room, set(share.votes)))
+        ):
             rs["mode"] = running
             power = decision.power_fraction if decision.mode != MODE_IDLE else MIN_POWER_FRACTION
             rs["heating_power"] = round(power * 100) if running != MODE_IDLE else 0
@@ -2148,6 +2171,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 votes={
                     eid: self._shared_vote(
                         eid,
+                        shared_eids,
                         room=room,
                         controller=controller,
                         mode=mode,
@@ -2300,6 +2324,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         delivered_mode = MODE_IDLE if supply_withheld else mode
         feeding_eids = frozenset(eid for eid in shared_eids if not self._only_feeds(eid, room))
         shared_mode = self._shared.delivered(room, feeding_eids) if feeding_eids else None
+        if shared_mode == MODE_HEATING and all(
+            self._heats_through_own_valve(eid, room, shared_eids) for eid in feeding_eids
+        ):
+            shared_mode = MODE_IDLE
         if shared_eids:
             if delivered_mode == MODE_IDLE or not own_room["devices"]:
                 delivered_mode = shared_mode or MODE_IDLE
@@ -3225,11 +3253,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 return _within_device_range(sp, None, device_max_temp, boost_caps[0])
             return _within_device_range(sp, None, ac_device_max_temp, boost_caps[1])
         if cmd.device_type == "thermostat":
-            boost = device_max_temp if device_max_temp is not None else HEATING_BOOST_TARGET
+            boost = device_max = device_max_temp if device_max_temp is not None else HEATING_BOOST_TARGET
             cap = boost_caps[0]
         else:
-            boost = ac_device_max_temp if ac_device_max_temp is not None else AC_HEATING_BOOST_TARGET
+            boost = ac_heating_boost(ac_device_max_temp)
             cap = boost_caps[1]
+            device_max = ac_device_max_temp if ac_device_max_temp is not None else boost
         sp = round(current_temp + cmd.power_fraction * (boost - current_temp), 1)
         sp = max(target_temp, sp)
         sp = min(boost, sp)
@@ -3238,8 +3267,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         shift = 0.0
         if cmd.device_type == "ac" and head_offsets:
             shift = head_offsets.get(cmd.entity_id, 0.0)
-            sp = min(boost, round(sp + shift, 1))
-        return _within_boost_cap(sp, cap, target_temp + shift, boost)
+            sp = min(device_max, round(ac_setpoint_in_head_frame(sp, shift, target_temp), 1))
+        return _within_boost_cap(sp, cap, target_temp + shift, device_max)
 
     @staticmethod
     def _compute_device_setpoint(
@@ -3281,7 +3310,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if has_thermostats:
                 boost = device_max_temp if device_max_temp is not None else HEATING_BOOST_TARGET
             else:
-                boost = ac_device_max_temp if ac_device_max_temp is not None else AC_HEATING_BOOST_TARGET
+                boost = ac_heating_boost(ac_device_max_temp)
             if not has_thermostats and not has_acs:
                 return None
             sp = round(current_temp + power_fraction * (boost - current_temp), 1)
@@ -3291,8 +3320,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 return _within_boost_cap(sp, boost_caps[0], target_temp, boost)
             if ac_boost is not None:
                 sp = min(sp, target_temp + ac_boost)
-            sp = min(boost, round(sp + head_offset, 1))
-            return _within_boost_cap(sp, boost_caps[1], target_temp + head_offset, boost)
+            device_max = ac_device_max_temp if ac_device_max_temp is not None else boost
+            sp = min(device_max, round(ac_setpoint_in_head_frame(sp, head_offset, target_temp), 1))
+            return _within_boost_cap(sp, boost_caps[1], target_temp + head_offset, device_max)
 
         if mode == MODE_COOLING and has_acs:
             boost = device_min_temp if device_min_temp is not None else AC_COOLING_BOOST_TARGET
