@@ -200,12 +200,15 @@ def _flow_hass() -> SimpleNamespace:
     )
 
 
+HALL_ROOM = {"hall": {"devices": [{"entity_id": HALL, "type": "trv"}]}}
+
+
 def _circ_settings(dry_run: bool) -> dict:
     return {
         "enabled": True,
         "dry_run": dry_run,
         "master_thermostat": MASTER,
-        "circulation": {"trvs": [HALL], "open_delay_minutes": 0, "close_delay_minutes": 0, "min_open": 1},
+        "circulation": {"open_delay_minutes": 0, "close_delay_minutes": 0, "min_open": 1},
     }
 
 
@@ -213,12 +216,12 @@ def _circ_settings(dry_run: bool) -> dict:
 async def test_dry_run_holds_are_never_saved_and_dropped_when_going_live():
     hass = _flow_hass()
     manager = HybridMasterManager(hass)
-    dry = await manager.async_run_cycle(_circ_settings(True), now=T0)
+    dry = await manager.async_run_cycle(_circ_settings(True), now=T0, rooms=HALL_ROOM)
     assert dry.metadata["circulation_entities"] == [HALL]
     assert manager.circulation.held == {}  # the saved, live state is untouched
     hass.services.async_call.assert_not_called()
 
-    live = await manager.async_run_cycle(_circ_settings(False), now=T0 + timedelta(minutes=1))
+    live = await manager.async_run_cycle(_circ_settings(False), now=T0 + timedelta(minutes=1), rooms=HALL_ROOM)
     # Before: the dry-run hold counted as open, so the TRV was never actually opened.
     assert live.metadata["circulation_entities"] == [HALL]
     assert _calls(hass, HALL)[0].args[2] == {"entity_id": HALL, "temperature": 30.0}
@@ -232,7 +235,7 @@ async def test_going_from_live_to_dry_run_hands_the_held_trvs_back():
         restore_setpoint=17.0, restore_hvac_mode="heat", forced_setpoint=30.0, opened_at=T0
     )
     manager.config = HybridMasterConfig.from_dict(_circ_settings(False))
-    await manager.async_run_cycle(_circ_settings(True), now=T0)
+    await manager.async_run_cycle(_circ_settings(True), now=T0, rooms=HALL_ROOM)
     assert manager.circulation.held == {}
     assert _calls(hass, HALL)[0].args[2] == {"entity_id": HALL, "temperature": 17.0}
 
@@ -248,7 +251,7 @@ def test_pump_protection_needs_the_circulation_only_without_enough_flow(flow, mi
     manager = HybridMasterManager(
         _hass({}),
         HybridMasterConfig.from_dict(
-            {"enabled": True, "master_thermostat": MASTER, "circulation": {"trvs": [HALL], "min_flow_lph": min_flow}}
+            {"enabled": True, "master_thermostat": MASTER, "circulation": {"min_flow_lph": min_flow}}
         ),
     )
     assert manager._heating_expected(HeatSourceReading(mode=98, flow_rate=flow)) is heating

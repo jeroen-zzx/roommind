@@ -23,6 +23,7 @@ import type {
 import { localize, type TranslationKey } from "../../utils/localize";
 import { formatTempLocale, tempUnit } from "../../utils/temperature";
 import {
+  circulationRooms,
   climateInSameArea,
   roomDeviceEntities,
   sensorChoiceTrvs,
@@ -319,7 +320,7 @@ export class RsSettingsHybrid extends RsSettingsBase {
           : nothing
       }
       ${
-        this.hybridMaster.circulation.trvs.length && this.hybridMaster.system_mode !== "boiler_only"
+        this.hybridMaster.system_mode !== "boiler_only"
           ? html`<p class="note">
               ${
                 circHeld.length
@@ -1010,24 +1011,21 @@ export class RsSettingsHybrid extends RsSettingsBase {
     </div>`;
   }
 
-  /** Candidates for circulation: any free climate entity, demand-group TRVs and room TRVs included. */
-  private _freeForCirculation = (entity: { entity_id: string }) => {
-    const id = entity.entity_id;
-    const cfg = this.hybridMaster;
-    return (
-      id !== cfg.master_thermostat &&
-      !cfg.master_zone_trvs.includes(id) &&
-      !cfg.circulation.trvs.includes(id) &&
-      !id.startsWith("climate.roommind")
-    );
-  };
-
   private _updateCirculation(patch: Partial<HybridMasterSettings["circulation"]>) {
     this._update({ circulation: { ...this.hybridMaster.circulation, ...patch } });
   }
 
   private _renderCirculation(l: string) {
     const circ = this.hybridMaster.circulation;
+    const rooms = circulationRooms(this.hybridMaster, this.rooms).sort((a, b) =>
+      this._areaName(a.areaId).localeCompare(this._areaName(b.areaId)),
+    );
+    const trvs = new Set(
+      rooms.filter((r) => !circ.exclude_rooms.includes(r.areaId)).flatMap((r) => r.trvs),
+    );
+    // A radiator two rooms share is out when one of them is
+    for (const r of rooms)
+      if (circ.exclude_rooms.includes(r.areaId)) for (const t of r.trvs) trvs.delete(t);
     const minutes = localize("hybrid.unit_minutes", l);
     return html`<div class="settings-section">
       <h3 class="section-title">
@@ -1036,21 +1034,14 @@ export class RsSettingsHybrid extends RsSettingsBase {
       </h3>
       <p class="note">${localize("hybrid.circulation.intro", l)}</p>
       ${
-        !circ.trvs.length
+        !trvs.size
           ? html`<p class="warn">${localize("hybrid.circulation.required", l)}</p>`
-          : circ.trvs.length < circ.min_open
+          : trvs.size < circ.min_open
             ? html`<p class="warn">
                 ${localize("hybrid.circulation.too_few", l, { count: String(circ.min_open) })}
               </p>`
             : nothing
       }
-      ${this._entityList(
-        l,
-        circ.trvs,
-        (list) => this._updateCirculation({ trvs: list }),
-        "hybrid.add_trv",
-        this._freeForCirculation,
-      )}
       ${numberRow({
         hass: this.hass,
         label: localize("hybrid.circulation.min_open", l),
@@ -1071,19 +1062,6 @@ export class RsSettingsHybrid extends RsSettingsBase {
         <rs-info-icon
           slot="end"
           .text=${localize("hybrid.circulation.only_while_heating_hint", l)}
-        ></rs-info-icon>
-      </rs-list-row>
-      <rs-list-row
-        switch
-        wrap
-        .heading=${localize("hybrid.circulation.prefer_cold_rooms", l)}
-        .checked=${circ.prefer_cold_rooms}
-        @toggle-changed=${(e: CustomEvent<boolean>) =>
-          this._updateCirculation({ prefer_cold_rooms: e.detail })}
-      >
-        <rs-info-icon
-          slot="end"
-          .text=${localize("hybrid.circulation.prefer_cold_rooms_hint", l)}
         ></rs-info-icon>
       </rs-list-row>
       ${numberRow({
@@ -1112,28 +1090,44 @@ export class RsSettingsHybrid extends RsSettingsBase {
             })
           : nothing
       }
+      ${numberRow({
+        hass: this.hass,
+        label: localize("hybrid.circulation.open_delay", l),
+        info: localize("hybrid.circulation.open_delay_hint", l),
+        unit: minutes,
+        min: 0,
+        max: 60,
+        value: circ.open_delay_minutes,
+        onChange: (v) => this._updateCirculation({ open_delay_minutes: v }),
+      })}
+      ${numberRow({
+        hass: this.hass,
+        label: localize("hybrid.circulation.close_delay", l),
+        info: localize("hybrid.circulation.close_delay_hint", l),
+        unit: minutes,
+        min: 0,
+        max: 60,
+        value: circ.close_delay_minutes,
+        onChange: (v) => this._updateCirculation({ close_delay_minutes: v }),
+      })}
       ${
-        circ.trvs.length
-          ? html`${numberRow({
-              hass: this.hass,
-              label: localize("hybrid.circulation.open_delay", l),
-              info: localize("hybrid.circulation.open_delay_hint", l),
-              unit: minutes,
-              min: 0,
-              max: 60,
-              value: circ.open_delay_minutes,
-              onChange: (v) => this._updateCirculation({ open_delay_minutes: v }),
-            })}
-            ${numberRow({
-              hass: this.hass,
-              label: localize("hybrid.circulation.close_delay", l),
-              info: localize("hybrid.circulation.close_delay_hint", l),
-              unit: minutes,
-              min: 0,
-              max: 60,
-              value: circ.close_delay_minutes,
-              onChange: (v) => this._updateCirculation({ close_delay_minutes: v }),
-            })}`
+        rooms.length
+          ? html`<p class="note">${localize("hybrid.circulation.exclude_rooms", l)}</p>
+              ${rooms.map(
+                ({ areaId }) =>
+                  html`<rs-list-row
+                    class="circ-room"
+                    switch
+                    .heading=${this._areaName(areaId)}
+                    .checked=${circ.exclude_rooms.includes(areaId)}
+                    @toggle-changed=${(e: CustomEvent<boolean>) =>
+                      this._updateCirculation({
+                        exclude_rooms: e.detail
+                          ? [...circ.exclude_rooms, areaId]
+                          : circ.exclude_rooms.filter((a) => a !== areaId),
+                      })}
+                  ></rs-list-row>`,
+              )}`
           : nothing
       }
     </div>`;

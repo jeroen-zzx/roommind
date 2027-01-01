@@ -51,7 +51,7 @@ class House:
                 "presence_home_delay_minutes": 0,
                 "min_change_minutes": 0,
             },
-            "circulation": {"trvs": [KITCHEN, HALL], "min_open": 2},
+            "circulation": {"exclude_rooms": ["bedroom"], "min_open": 2},
         }
         raw.update(cfg)
         self.manager = HybridMasterManager(hass, HybridMasterConfig.from_dict(raw))
@@ -136,7 +136,7 @@ async def test_a_valve_pinned_open_counts_as_open_and_a_nearly_closed_one_does_n
 @pytest.mark.asyncio
 async def test_a_held_valve_pinned_nearly_closed_is_opened_too():
     """The setpoint went to 35 while the valve stayed pinned at 5 %."""
-    house = House(circulation={"trvs": [KITCHEN], "min_open": 1, "open_delay_minutes": 0})
+    house = House(circulation={"exclude_rooms": ["bedroom", "hall"], "min_open": 1, "open_delay_minutes": 0})
     house.rooms["kitchen"]["devices"][0].update(VALVE)
     house.number(OPEN, 5)
     house.number(CLOSE, 95)
@@ -150,7 +150,7 @@ async def test_a_held_valve_pinned_nearly_closed_is_opened_too():
 
 @pytest.mark.asyncio
 async def test_a_valve_at_its_default_gets_no_extra_writes():
-    house = House(circulation={"trvs": [KITCHEN], "min_open": 1, "open_delay_minutes": 0})
+    house = House(circulation={"exclude_rooms": ["bedroom", "hall"], "min_open": 1, "open_delay_minutes": 0})
     house.rooms["kitchen"]["devices"][0].update(VALVE)
     await house.run(0)
     assert house.sent(KITCHEN) == [35.0] and house.sent(OPEN) == [] and house.sent(CLOSE) == []
@@ -195,7 +195,7 @@ async def test_a_device_that_does_not_exist_is_reported_after_the_start(caplog):
 @pytest.mark.asyncio
 async def test_taking_a_trv_forgets_the_rooms_last_command():
     """Kept, the room control reported its own circulation as an external controller."""
-    house = House(circulation={"trvs": [KITCHEN], "min_open": 1, "open_delay_minutes": 0})
+    house = House(circulation={"exclude_rooms": ["bedroom", "hall"], "min_open": 1, "open_delay_minutes": 0})
     mpc_controller._last_commands[KITCHEN] = {"service": "set_temperature", "temperature": 4.0}
     await house.run(0)
     assert KITCHEN in house.manager.circ.held and KITCHEN not in mpc_controller._last_commands
@@ -204,7 +204,14 @@ async def test_taking_a_trv_forgets_the_rooms_last_command():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("how", ["control_off", "shutdown", "room_off"])
 async def test_a_room_trv_gets_its_setpoint_back_when_no_room_control_takes_it(how):
-    house = House(circulation={"trvs": [KITCHEN], "min_open": 1, "open_delay_minutes": 0, "close_delay_minutes": 0})
+    house = House(
+        circulation={
+            "exclude_rooms": ["bedroom", "hall"],
+            "min_open": 1,
+            "open_delay_minutes": 0,
+            "close_delay_minutes": 0,
+        }
+    )
     await house.run(0)
     assert house.sent(KITCHEN) == [35.0]
     if how == "control_off":

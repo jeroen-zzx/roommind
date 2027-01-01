@@ -87,10 +87,13 @@ class EconomicBoostConfig:
 
 @dataclass
 class CirculationConfig:
-    """Keep at least one radiator open for the heat pump (circulation.py)."""
+    """Keep enough radiators open for the heat pump (circulation.py).
 
-    # Circulation TRVs in order of preference; empty = feature off.
-    trvs: list[str] = field(default_factory=list)
+    Which ones is not a setting: every radiator valve of a RoomMind room takes part.
+    """
+
+    # Rooms (area ids) whose radiators are never opened for flow; empty = every room takes part.
+    exclude_rooms: list[str] = field(default_factory=list)
     # No radiator open for this long: open a circulation TRV.
     open_delay_minutes: int = 5
     # Enough other radiators open for this long: give circulation TRVs their setpoint back.
@@ -105,9 +108,6 @@ class CirculationConfig:
     only_while_heating: bool = True
     # Setpoint a circulation TRV is opened to; None = the TRV's own maximum (fully open).
     open_setpoint: float | None = None
-    # Among the circulation TRVs, open those whose RoomMind room is furthest below its target
-    # first, and swap a held one whose room got too warm for a colder one.
-    prefer_cold_rooms: bool = True
 
 
 @dataclass
@@ -225,14 +225,13 @@ class HybridMasterConfig:
 
         circ_raw = raw.get("circulation") or {}
         circulation = CirculationConfig(
-            trvs=[str(t) for t in (circ_raw.get("trvs") or []) if t],
+            exclude_rooms=[str(a) for a in (circ_raw.get("exclude_rooms") or []) if a],
             open_delay_minutes=int(circ_raw.get("open_delay_minutes", 5)),
             close_delay_minutes=int(circ_raw.get("close_delay_minutes", 5)),
             min_open=int(circ_raw.get("min_open", 2)),
             min_flow_lph=int(circ_raw.get("min_flow_lph", 0)),
             only_while_heating=bool(circ_raw.get("only_while_heating", True)),
             open_setpoint=parse_float(circ_raw.get("open_setpoint")),
-            prefer_cold_rooms=bool(circ_raw.get("prefer_cold_rooms", True)),
         )
         room_raw = raw.get("room_demand") or {}
         room_demand = RoomDemandConfig(

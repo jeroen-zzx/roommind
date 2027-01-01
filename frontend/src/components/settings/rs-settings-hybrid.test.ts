@@ -78,3 +78,20 @@ test("shows what was sent next to what the TRV shows, and devices that do not ex
   expect(text).toContain("Regelt op Meter bed: gestuurd 19,2 °C, de kraan toont 19,3 °C.");
   expect(el.shadowRoot!.querySelector(".status")!.textContent).toContain("climate.gone");
 });
+
+test("a room can be kept out of the circulation and put back; without rooms it warns", async () => {
+  const { el } = await page({ circulation: { min_open: 1, trvs: ["climate.old"] } });
+  const row = () => el.shadowRoot!.querySelector(".circ-room")!;
+  const text = () => el.shadowRoot!.textContent!;
+  const flip = async (on: boolean) => {
+    row().dispatchEvent(new CustomEvent("toggle-changed", { detail: on }));
+    await el.updateComplete;
+  };
+  const none = "Er is geen radiator die open mag";
+  expect(text()).not.toContain(none);
+  await flip(true);
+  expect(el.hybridMaster.circulation.exclude_rooms).toEqual(["bed"]);
+  expect(text()).toContain(none);
+  await flip(false);
+  expect(el.hybridMaster.circulation.exclude_rooms).toEqual([]);
+});

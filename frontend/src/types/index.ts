@@ -386,7 +386,8 @@ export interface HybridEconomicBoost {
 }
 
 export interface HybridCirculation {
-  trvs: string[];
+  /** Rooms whose radiators are never opened for flow; every other room takes part. */
+  exclude_rooms: string[];
   open_delay_minutes: number;
   close_delay_minutes: number;
   min_open: number;
@@ -395,8 +396,6 @@ export interface HybridCirculation {
   only_while_heating: boolean;
   /** Setpoint to open them to; null = the TRV's maximum. */
   open_setpoint: number | null;
-  /** Open the TRVs of the coldest rooms first, swap away from too-warm rooms. */
-  prefer_cold_rooms: boolean;
 }
 
 export interface HybridMasterSettings {

@@ -50,14 +50,13 @@ export const DEFAULT_HYBRID_MASTER: HybridMasterSettings = {
     boiler_efficiency: 0.95,
   },
   circulation: {
-    trvs: [],
+    exclude_rooms: [],
     open_delay_minutes: 5,
     close_delay_minutes: 5,
     min_open: 2,
     min_flow_lph: 0,
     only_while_heating: true,
     open_setpoint: null,
-    prefer_cold_rooms: true,
   },
   room_demand: {
     enabled: true,
@@ -86,7 +85,7 @@ export function withHybridDefaults(raw: unknown): HybridMasterSettings {
     circulation: {
       ...DEFAULT_HYBRID_MASTER.circulation,
       ...(r.circulation ?? {}),
-      trvs: [...(r.circulation?.trvs ?? [])],
+      exclude_rooms: [...(r.circulation?.exclude_rooms ?? [])],
     },
     room_demand: {
       ...DEFAULT_HYBRID_MASTER.room_demand,
@@ -104,6 +103,32 @@ export function usedHybridEntities(cfg: HybridMasterSettings): Set<string> {
   if (cfg.master_thermostat) used.add(cfg.master_thermostat);
   for (const g of cfg.demand_groups) for (const t of g.trvs) used.add(t);
   return used;
+}
+
+/**
+ * The rooms circulation can open radiators in, with those TRVs, excluded rooms included. Same rule
+ * as the backend (circulation_trvs in hybrid_master/circulation.py): not the master's own zone and
+ * room, and no room RoomMind does not heat.
+ */
+export function circulationRooms(
+  cfg: HybridMasterSettings,
+  rooms: Record<string, RoomConfig>,
+): { areaId: string; trvs: string[] }[] {
+  const barred = new Set([...cfg.master_zone_trvs, cfg.master_thermostat ?? ""]);
+  const usable: { areaId: string; trvs: string[] }[] = [];
+  for (const [areaId, room] of Object.entries(rooms ?? {})) {
+    const trvs = (room.devices ?? []).filter((d) => d.type === "trv").map((d) => d.entity_id);
+    const heated =
+      !room.is_outdoor &&
+      room.climate_control_enabled !== false &&
+      room.climate_mode !== "cool_only" &&
+      areaId !== cfg.basis_room;
+    if (heated) usable.push({ areaId, trvs });
+    else for (const t of trvs) barred.add(t);
+  }
+  return usable
+    .map(({ areaId, trvs }) => ({ areaId, trvs: trvs.filter((t) => !barred.has(t)) }))
+    .filter(({ trvs }) => trvs.length > 0);
 }
 
 /** The TRVs whose temperature sensor can be chosen, each once: master zone first, then the rooms. */
@@ -147,7 +172,6 @@ export function hybridForSave(cfg: HybridMasterSettings): HybridMasterSettings {
     basis_room: ent(cfg.basis_room),
     master_zone_trvs: cfg.master_zone_trvs.filter((t) => t),
     demand_groups: cfg.demand_groups.map((g) => ({ ...g, trvs: g.trvs.filter((t) => t) })),
-    circulation: { ...cfg.circulation, trvs: cfg.circulation.trvs.filter((t) => t) },
     trv_sensors: cfg.trv_sensors.filter((t) => t.entity_id && t.sensor),
     economic_boost: {
       ...cfg.economic_boost,
