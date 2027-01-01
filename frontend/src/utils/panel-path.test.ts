@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { panelBase, panelBaseFromHass, panelUrl } from "./panel-path";
+import { isRoomMindPlatform, panelBase, panelBaseFromHass, panelUrl } from "./panel-path";
 
 describe("panelBase / panelUrl", () => {
   it("takes the first path segment as the panel base", () => {
@@ -28,5 +28,15 @@ describe("panelBaseFromHass", () => {
     };
     expect(panelBaseFromHass(hass)).toBe("/roommind_hybrid");
     expect(panelBaseFromHass({})).toBe("/roommind");
+  });
+});
+
+describe("isRoomMindPlatform", () => {
+  it("knows RoomMind under its upstream name and under the fork's domain, nothing else", () => {
+    expect(isRoomMindPlatform("roommind")).toBe(true);
+    expect(isRoomMindPlatform("roommind_hybrid")).toBe(true);
+    expect(isRoomMindPlatform("roomminder")).toBe(false);
+    expect(isRoomMindPlatform("mqtt")).toBe(false);
+    expect(isRoomMindPlatform(undefined)).toBe(false);
   });
 });

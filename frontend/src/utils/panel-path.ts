@@ -13,6 +13,14 @@ export function panelUrl(sub = "", pathname?: string): string {
   return `${panelBase(pathname)}${sub}`;
 }
 
+/**
+ * Whether an entity's platform is RoomMind itself: `roommind` upstream, the fork's own domain in
+ * the fork. By name, as a user who may not see the panel has no panel to read the domain from.
+ */
+export function isRoomMindPlatform(platform: string | undefined): boolean {
+  return /^roommind(_|$)/.test(platform ?? "");
+}
+
 interface PanelInfo {
   url_path?: string;
   config?: { _panel_custom?: { name?: string } } | null;

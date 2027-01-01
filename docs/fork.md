@@ -66,7 +66,8 @@ Upstream files the fork changes. `scripts/check_fork_hooks.py` checks each of th
 | `frontend/src/components/rs-device-section.ts` | `loadHybridWritten()` in `connectedCallback`; Hybrid Master devices left out of suggestions and picker; note `hybrid.room_devices_note` | One controller per device |
 | `frontend/src/components/shared-device/rs-shared-device-create.ts`, `settings/rs-settings-compressor.ts`, `roommind-panel.ts` (`_onSharedDevice`) | Hybrid Master devices left out of the choice of a shared device and of a group's main device; list loaded before the dialog opens | One controller per device |
 | `frontend/src/components/dashboard/rs-room-card.ts`, `rs-presence-section.ts`, `settings/rs-settings-learning.ts`, `settings/rs-settings-notifications.ts` | Links via `panelUrl()` | Works under any domain |
-| `frontend/src/card/roommind-room-card.ts` | Room link via `panelBaseFromHass(this.hass)` | The dashboard card finds the panel's path in `hass.panels` |
+| `frontend/src/card/roommind-room-card.ts` | Room link via `panelBaseFromHass(this.hass)`; own entities via `isRoomMindPlatform()` in `getStubConfig` | The dashboard card finds the panel's path in `hass.panels`, and a new card starts with a RoomMind room |
+| `frontend/src/utils/shared-device.ts` | `isOwnEntity` uses `isRoomMindPlatform()` | RoomMind's own climate entities are not offered as a shared device |
 | `frontend/src/components/rs-analytics.ts` | Import and `<rs-analytics-hybrid>` below the room charts | Hybrid Master card in Analytics |
 | `frontend/src/utils/chart-builder.ts` | `export const escapeHtml`; unit, price unit and series name escaped in the tooltip markup | Security: an entity name with HTML ran as markup in the chart tooltip (also an upstream issue, worth a pull request) |
 | `frontend/src/components/settings/settings-categories.ts` | `"hybrid"` category id and entry | Settings page entry |
@@ -214,6 +215,9 @@ in the changelog below.
     Ratchet: it rises freely and only drops once it is more than step + 0.5 °C above the
     measurement. Equivalent to the template
     `min(measured + step, cap)` rounded to 0.5 with that hysteresis.
+- **Only demand that counts runs the timers:** a room at or below *Minimum room target* (default 18 °C)
+  never raises the master, so it does not run the start delay or the boost delays and does not skip the
+  stop delay.
 - **Stop:** when demand stops the raised target is held for the stop delay (demand that is back
   within it goes on as if it never stopped, start delay and boost timer included), then (with *Back to
   basis when demand stops*) the master returns to its basis and the master-zone TRVs follow.
@@ -277,7 +281,9 @@ in the changelog below.
   starts. Without any of these signals the old behaviour applies. **The room that needs heat most
   first:** ordered by target minus room temperature (a room without a known target last). Rooms less
   than 0.3 K apart count as equal: there the largest radiator (*Radiators*, unknown sizes last) goes
-  first. Until the rooms have a temperature (first cycle after a restart) the open delay applies.
+  first. **After a start** nothing is opened until every radiator and the rooms' temperatures have been
+  reported (at most 5 min, then it carries on without the missing ones), and a held TRV that has not
+  reported yet stays held.
   A held one whose room is 1 K above target is swapped for one at least 0.5 K
   colder, at most every 30 min. **Open to** (default: the TRV's maximum) sets the open setpoint.
   **Never into an open window:** a circulation TRV whose RoomMind room has a window or door open
@@ -467,6 +473,17 @@ separate targets) and keep the phone question as a small automation; then the tw
 features in bold.
 
 ## 10. Changelog (fork)
+
+### 2027-01-01 – Restart, delays and own entities (v2.3.0-hybrid.5)
+- Fixed (found live): after a restart circulation opened the one radiator that had already reported,
+  in a room that was warm enough, because the others did not count as open yet. It now waits for all of
+  them (at most 5 minutes). A radiator held before the restart is no longer dropped and replaced because
+  it reports late.
+- Fixed: a room at or below the minimum room target ran the start and boost delays although it never
+  raises the master, so the next room raised it at once; while it kept asking, the stop delay was
+  skipped.
+- Fixed: RoomMind's own climate entities were recognised by the fixed platform `roommind`, so under the
+  fork's domain they were offered as shared devices and a new room card did not start with a RoomMind room.
 
 ### 2027-01-01 – Circulation chooses the rooms itself (v2.3.0-hybrid.4)
 - **Circulation** no longer has a list of TRVs: every radiator of a RoomMind room takes part, and the

@@ -48,6 +48,8 @@ HOOKS: tuple[Hook, ...] = (
     ),
     Hook("frontend/src/roommind-panel.ts", "const url = panelUrl(path);", "panel navigation"),
     Hook("frontend/src/card/roommind-room-card.ts", "panelBaseFromHass(this.hass)", "card link"),
+    Hook("frontend/src/card/roommind-room-card.ts", "isRoomMindPlatform(e.platform)", "card's first room"),
+    Hook("frontend/src/utils/shared-device.ts", "return isRoomMindPlatform(platform);", "own entities recognised"),
     Hook("tests/conftest.py", "from . import _fork_domain", "upstream tests run as roommind"),
     # --- backend hooks ----------------------------------------------------------------------
     Hook(

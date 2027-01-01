@@ -194,6 +194,73 @@ async def test_after_a_restart_it_waits_for_the_room_temperatures():
     assert house.held == {"climate.toilet"}
 
 
+def _silent(house: House, *rooms: str) -> dict[str, SimpleNamespace]:
+    """These radiators have not reported since the start; returns what they will show."""
+    later = {f"climate.{a}": house.states[f"climate.{a}"] for a in rooms}
+    house.states.update({eid: SimpleNamespace(state="unknown", attributes={}) for eid in later})
+    return later
+
+
+@pytest.mark.asyncio
+async def test_after_a_restart_it_waits_until_every_radiator_has_reported():
+    """Seen live, 1 January 2027: the one radiator that had reported was opened in a warm room."""
+    house = House()
+    house.live["hall"]["current_temp"] = 19.0
+    later = _silent(house, "bath", "bed", "hall")
+    decision = await house.run(0)
+    assert house.held == set()
+    assert decision.metadata["circulation_reason"] == "waiting_for_flow"
+    later["climate.bath"].attributes["hvac_action"] = "heating"
+    house.states.update(later)
+    decision = await house.run(1)
+    assert house.held == set() and decision.metadata["circulation_reason"] == "flow_ok"
+    later["climate.bath"].attributes["hvac_action"] = "idle"
+    await house.run(6)
+    await house.run(11)
+    assert house.held == {"climate.hall"}
+
+
+@pytest.mark.asyncio
+async def test_a_shortage_saved_before_the_restart_does_not_skip_the_wait():
+    house = House()
+    _silent(house, "bath")
+    house.manager.circulation.shortage_since = T0 - timedelta(hours=1)
+    await house.run(0)
+    assert house.held == set()
+
+
+@pytest.mark.asyncio
+async def test_a_radiator_that_never_reports_holds_it_up_for_five_minutes_only_once():
+    house = House()
+    _silent(house, "bath")
+    house.live["toilet"]["current_temp"] = 19.0
+    await house.run(0)
+    await house.run(4.5)
+    assert house.held == set()
+    await house.run(5)
+    assert house.held == {"climate.toilet"}
+    _silent(house, "toilet")  # drops out later on: replaced at once, as before
+    await house.run(6)
+    assert len(house.held) == 1 and house.held != {"climate.toilet"}
+
+
+@pytest.mark.asyncio
+async def test_a_held_radiator_that_has_not_reported_yet_stays_held_over_a_restart():
+    house = House()
+    house.live["hall"]["current_temp"] = 19.0
+    await house.run(0)
+    assert house.held == {"climate.hall"}
+    held, house.manager = house.manager.circulation, HybridMasterManager(house.manager.hass, house.manager.config)
+    house.manager.circulation = held
+    later = _silent(house, "hall")
+    house.calls.clear()
+    await house.run(1)
+    assert house.held == {"climate.hall"}
+    house.states.update(later)
+    await house.run(2)
+    assert house.held == {"climate.hall"} and house.calls == []
+
+
 @pytest.mark.asyncio
 async def test_the_radiator_sizes_of_the_settings_decide_between_equal_rooms():
     house = House()
